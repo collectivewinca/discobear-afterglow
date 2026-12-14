@@ -14,3 +14,4 @@
 - Cached beam tracing between prop changes and removed redundant full-frame painting to improve CPU-only rendering performance.
 - Fixed pause-menu click-through, repeated start/develop key presses, prop grab offsets, low rotation handles and reflected beams passing through nearby blockers.
 - Preserved aim when grabbing clamped rotation handles and allowed held rotation keys to repeat without re-enabling repeated develop presses.
+- Grouped a held rotation key into one undo step so repeated rotation does not erase older undo history.
