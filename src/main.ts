@@ -154,15 +154,15 @@ class AfterglowGame {
     if ([' ', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(key)) event.preventDefault();
     this.keys.add(key);
 
-    if (this.screen === 'title' && key === 'enter') {
+    if (this.screen === 'title' && key === 'enter' && !event.repeat) {
       this.screen = 'story';
       return;
     }
-    if (this.screen === 'story' && (key === 'enter' || key === ' ')) {
+    if (this.screen === 'story' && (key === 'enter' || key === ' ') && !event.repeat) {
       this.startLevel();
       return;
     }
-    if (this.screen !== 'play') return;
+    if (this.screen !== 'play' || event.repeat) return;
 
     if (key === 'escape') {
       this.paused = !this.paused;
