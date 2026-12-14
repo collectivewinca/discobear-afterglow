@@ -62,6 +62,7 @@ class AfterglowGame {
   private bearDir = 1;
   private beamOn = false;
   private beamTrace: BeamTrace = { paths: [], cells: new Set() };
+  private beamDirty = true;
   private toast = '';
   private toastUntil = 0;
   private lastTime = performance.now();
@@ -124,7 +125,10 @@ class AfterglowGame {
       this.bearX = clamp(this.bearX + this.bearDir * 260 * dt, 170, 1430);
     }
 
-    this.beamTrace = traceBeam(this.level, this.masks, this.light, this.mirror);
+    if (this.beamDirty) {
+      this.beamTrace = traceBeam(this.level, this.masks, this.light, this.mirror);
+      this.beamDirty = false;
+    }
     if (time > this.toastUntil) this.toast = '';
     if (!this.beamOn) return;
 
@@ -223,6 +227,7 @@ class AfterglowGame {
     } else if (this.dragMode === 'rotate-mirror') {
       this.mirror.angle = Math.atan2(p.y - this.mirror.pos.y, p.x - this.mirror.pos.x);
     }
+    this.beamDirty = true;
   }
 
   private pointerUp(): void {
@@ -247,6 +252,7 @@ class AfterglowGame {
     this.toast = '';
     this.toastUntil = 0;
     this.selected = null;
+    this.beamDirty = true;
     this.muralCtx.clearRect(0, 0, this.muralCanvas.width, this.muralCanvas.height);
   }
 
@@ -265,6 +271,7 @@ class AfterglowGame {
     const amount = direction * (Math.PI / 24);
     if (this.selected === 'light') this.light.angle += amount;
     else this.mirror.angle += amount;
+    this.beamDirty = true;
   }
 
   private saveSnapshot(): void {
@@ -288,6 +295,7 @@ class AfterglowGame {
     this.developed = new Uint8Array(snapshot.developed);
     this.bearX = snapshot.bearX;
     this.beamOn = false;
+    this.beamDirty = true;
     this.repaintMural();
     this.showToast('Undone');
   }
