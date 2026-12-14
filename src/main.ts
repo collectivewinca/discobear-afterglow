@@ -57,6 +57,7 @@ class AfterglowGame {
   private selected: 'light' | 'mirror' | null = null;
   private dragMode: DragMode = null;
   private dragOffset: Vec = { x: 0, y: 0 };
+  private dragRotationOffset = 0;
   private undoStack: Snapshot[] = [];
   private keys = new Set<string>();
   private bearX = 300;
@@ -196,10 +197,12 @@ class AfterglowGame {
       this.saveSnapshot();
       this.selected = 'light';
       this.dragMode = 'rotate-light';
+      this.dragRotationOffset = this.light.angle - Math.atan2(p.y - this.light.pos.y, p.x - this.light.pos.x);
     } else if (dist(p, mirrorHandle) < 25) {
       this.saveSnapshot();
       this.selected = 'mirror';
       this.dragMode = 'rotate-mirror';
+      this.dragRotationOffset = this.mirror.angle - Math.atan2(p.y - this.mirror.pos.y, p.x - this.mirror.pos.x);
     } else if (dist(p, this.light.pos) < 42) {
       this.saveSnapshot();
       this.selected = 'light';
@@ -226,9 +229,9 @@ class AfterglowGame {
       this.mirror.pos.x = clamp(p.x - this.dragOffset.x, this.level.mirrorBounds.x, this.level.mirrorBounds.x + this.level.mirrorBounds.w);
       this.mirror.pos.y = clamp(p.y - this.dragOffset.y, this.level.mirrorBounds.y, this.level.mirrorBounds.y + this.level.mirrorBounds.h);
     } else if (this.dragMode === 'rotate-light') {
-      this.light.angle = Math.atan2(p.y - this.light.pos.y, p.x - this.light.pos.x);
+      this.light.angle = Math.atan2(p.y - this.light.pos.y, p.x - this.light.pos.x) + this.dragRotationOffset;
     } else if (this.dragMode === 'rotate-mirror') {
-      this.mirror.angle = Math.atan2(p.y - this.mirror.pos.y, p.x - this.mirror.pos.x);
+      this.mirror.angle = Math.atan2(p.y - this.mirror.pos.y, p.x - this.mirror.pos.x) + this.dragRotationOffset;
     }
     this.beamDirty = true;
   }
