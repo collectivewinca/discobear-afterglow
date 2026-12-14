@@ -49,4 +49,34 @@ describe('geometry and scoring', () => {
     expect(trace.paths.length).toBeGreaterThan(20);
     expect(litHidden).toBeGreaterThan(20);
   });
+
+  it('can win Level 1 with direct beams and one mirror bounce', () => {
+    const masks = createMasks(level1);
+    const developed = new Uint8Array(masks.target.length);
+    const parkedMirror = structuredClone(level1.mirrorStart);
+    parkedMirror.pos = { x: 1235, y: 835 };
+    parkedMirror.angle = 0;
+
+    const expose = (x: number, y: number, degrees: number, mirror = parkedMirror) => {
+      const light = structuredClone(level1.lightStart);
+      light.pos = { x, y };
+      light.angle = (degrees * Math.PI) / 180;
+      for (const cell of traceBeam(level1, masks, light, mirror).cells) {
+        if (masks.hidden[cell]) developed[cell] = 1;
+      }
+    };
+
+    expose(1130, 810, -125);
+    expose(850, 810, -125);
+    expose(710, 810, -45);
+
+    const bounceMirror = structuredClone(level1.mirrorStart);
+    bounceMirror.pos = { x: 993.1179856948302, y: 434.6109057555975 };
+    bounceMirror.angle = (-42.30312842098857 * Math.PI) / 180;
+    expose(943.5313018354672, 779.0303908093784, -95.1961820658859, bounceMirror);
+    expect(scoreDeveloped(developed, masks).match).toBeLessThan(level1.winThreshold);
+
+    expose(640, 810, -55);
+    expect(scoreDeveloped(developed, masks).match).toBeGreaterThanOrEqual(level1.winThreshold);
+  });
 });
