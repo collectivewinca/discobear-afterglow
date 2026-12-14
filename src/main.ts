@@ -457,7 +457,10 @@ class AfterglowGame {
     this.drawProps(time);
     this.drawBear(this.bearX, 792, 0.72, time);
     this.drawHud();
-    if (this.paused) this.drawPause();
+    if (this.paused) {
+      this.buttons = [];
+      this.drawPause();
+    }
   }
 
   private drawRoom(): void {
