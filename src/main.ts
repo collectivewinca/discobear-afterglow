@@ -179,7 +179,7 @@ class AfterglowGame {
       this.showToast('Mirror selected — drag it or rotate with R');
     }
     if (key === 'c') this.showToast('Colour gels arrive in Level 2');
-    if (key === 'r') this.rotateSelected(event.shiftKey ? -1 : 1);
+    if (key === 'r') this.rotateSelected(event.shiftKey ? -1 : 1, !event.repeat);
   }
 
   private pointerDown(event: PointerEvent): void {
@@ -269,12 +269,12 @@ class AfterglowGame {
     this.showToast(this.beamOn ? 'Light developing paint' : 'Light paused — aim the next beam');
   }
 
-  private rotateSelected(direction: number): void {
+  private rotateSelected(direction: number, saveUndo = true): void {
     if (!this.selected) {
       this.showToast('Select the light or mirror first');
       return;
     }
-    this.saveSnapshot();
+    if (saveUndo) this.saveSnapshot();
     const amount = direction * (Math.PI / 24);
     if (this.selected === 'light') this.light.angle += amount;
     else this.mirror.angle += amount;
