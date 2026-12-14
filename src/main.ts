@@ -164,13 +164,14 @@ class AfterglowGame {
       this.startLevel();
       return;
     }
-    if (this.screen !== 'play' || event.repeat) return;
+    if (this.screen !== 'play') return;
 
     if (key === 'escape') {
-      this.paused = !this.paused;
+      if (!event.repeat) this.paused = !this.paused;
       return;
     }
     if (this.paused) return;
+    if (event.repeat && key !== 'r') return;
     if (key === ' ') this.toggleBeam();
     if (key === 'z') this.undo();
     if (key === 'm') {
