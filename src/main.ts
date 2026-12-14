@@ -406,7 +406,7 @@ class AfterglowGame {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f7ca45';
     ctx.font = '800 34px system-ui, sans-serif';
-    ctx.fillText('LEVEL 1 — SOHO', WORLD_W / 2, 248);
+    ctx.fillText(this.level.name.toUpperCase(), WORLD_W / 2, 248);
     ctx.fillStyle = '#e6ebf5';
     ctx.font = '28px system-ui, sans-serif';
     ctx.fillText('Story text TBD', WORLD_W / 2, 342);
@@ -660,7 +660,7 @@ class AfterglowGame {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#f7ca45';
     ctx.font = '800 25px system-ui, sans-serif';
-    ctx.fillText('LEVEL 1 — SOHO', 28, 33);
+    ctx.fillText(this.level.name.toUpperCase(), 28, 33);
     ctx.fillStyle = '#aeb9cf';
     ctx.font = '17px system-ui, sans-serif';
     ctx.fillText('Place light + mirror, then develop the hidden crown', 28, 59);

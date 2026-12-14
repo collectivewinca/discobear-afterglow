@@ -26,7 +26,7 @@ const crownRight = [
 
 export const level1: LevelData = {
   id: 'soho-crown',
-  name: 'Soho — The Boutique Block',
+  name: 'Level 1 — Soho Crown Wall',
   winThreshold: 85,
   wall: { x: 350, y: 110, w: 960, h: 600 },
   grid: { cols: 120, rows: 75 },
