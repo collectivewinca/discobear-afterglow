@@ -335,15 +335,15 @@ class AfterglowGame {
 
   private lightHandle(): Vec {
     return {
-      x: this.light.pos.x + Math.cos(this.light.angle) * 74,
-      y: this.light.pos.y + Math.sin(this.light.angle) * 74
+      x: clamp(this.light.pos.x + Math.cos(this.light.angle) * 74, 24, WORLD_W - 24),
+      y: clamp(this.light.pos.y + Math.sin(this.light.angle) * 74, 24, WORLD_H - 24)
     };
   }
 
   private mirrorHandle(): Vec {
     return {
-      x: this.mirror.pos.x + Math.cos(this.mirror.angle) * (this.mirror.length / 2 + 28),
-      y: this.mirror.pos.y + Math.sin(this.mirror.angle) * (this.mirror.length / 2 + 28)
+      x: clamp(this.mirror.pos.x + Math.cos(this.mirror.angle) * (this.mirror.length / 2 + 28), 24, WORLD_W - 24),
+      y: clamp(this.mirror.pos.y + Math.sin(this.mirror.angle) * (this.mirror.length / 2 + 28), 24, WORLD_H - 24)
     };
   }
 
