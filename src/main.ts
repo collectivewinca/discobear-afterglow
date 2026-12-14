@@ -125,6 +125,7 @@ class AfterglowGame {
     }
 
     this.beamTrace = traceBeam(this.level, this.masks, this.light, this.mirror);
+    if (time > this.toastUntil) this.toast = '';
     if (!this.beamOn) return;
 
     let changed = false;
@@ -142,7 +143,6 @@ class AfterglowGame {
         this.screen = 'results';
       }
     }
-    if (time > this.toastUntil) this.toast = '';
   }
 
   private keyDown(event: KeyboardEvent): void {
@@ -244,6 +244,8 @@ class AfterglowGame {
     this.beamOn = false;
     this.paused = false;
     this.finalMatch = 0;
+    this.toast = '';
+    this.toastUntil = 0;
     this.selected = null;
     this.muralCtx.clearRect(0, 0, this.muralCanvas.width, this.muralCanvas.height);
   }
