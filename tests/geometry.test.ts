@@ -50,6 +50,22 @@ describe('geometry and scoring', () => {
     expect(litHidden).toBeGreaterThan(20);
   });
 
+  it('stops reflected beams at blockers close to the mirror', () => {
+    const closeBlockerLevel = {
+      ...level1,
+      wall: { x: 0, y: 0, w: 100, h: 100 },
+      grid: { cols: 10, rows: 10 },
+      blockers: [{ x: 51, y: 45, w: 20, h: 10 }]
+    };
+    const masks = createMasks(closeBlockerLevel);
+    const light = { pos: { x: 50, y: 90 }, angle: -Math.PI / 2, range: 50, spread: 0 };
+    const mirror = { pos: { x: 50, y: 50 }, angle: -Math.PI / 4, length: 20 };
+    const trace = traceBeam(closeBlockerLevel, masks, light, mirror, 1);
+    const end = trace.paths[0][trace.paths[0].length - 1];
+    expect(end.x).toBeCloseTo(51, 1);
+    expect(end.y).toBeCloseTo(50, 1);
+  });
+
   it('can win Level 1 with direct beams and one mirror bounce', () => {
     const masks = createMasks(level1);
     const developed = new Uint8Array(masks.target.length);

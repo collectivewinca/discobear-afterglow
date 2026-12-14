@@ -132,8 +132,8 @@ function rayRectIntersection(origin: Vec, direction: Vec, rect: Rect): number | 
     tMax = Math.min(tMax, t2);
     if (tMin > tMax) return null;
   }
-  if (tMax <= 3) return null;
-  return tMin > 3 ? tMin : null;
+  if (tMax <= 0) return null;
+  return tMin > 0 ? tMin : null;
 }
 
 export function traceBeam(level: LevelData, masks: Masks, light: LightProp, mirror: MirrorProp, rays = 43): BeamTrace {
