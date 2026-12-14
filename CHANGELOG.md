@@ -11,3 +11,4 @@
 - Added Discobear as a simple code-drawn character who can walk left and right.
 - Added data-driven Level 1 geometry in `src/data/levels.ts` and unit tests for geometry, reflection, tracing and scoring.
 - Added a newly drawn SVG favicon and documented build, controls, dependencies, licences and asset provenance in README.
+- Cached beam tracing between prop changes and removed redundant full-frame painting to improve CPU-only rendering performance.

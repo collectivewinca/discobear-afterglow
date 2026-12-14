@@ -345,12 +345,6 @@ class AfterglowGame {
   }
 
   private render(time: number): void {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const gradient = ctx.createRadialGradient(canvas.width / 2, canvas.height * 0.18, 40, canvas.width / 2, canvas.height / 2, canvas.width * 0.7);
-    gradient.addColorStop(0, '#1a2438');
-    gradient.addColorStop(1, '#070a11');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(this.scaleX, 0, 0, this.scaleY, 0, 0);
     this.buttons = [];
 
