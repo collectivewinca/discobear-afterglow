@@ -56,6 +56,7 @@ class AfterglowGame {
   private scaleY = 1;
   private selected: 'light' | 'mirror' | null = null;
   private dragMode: DragMode = null;
+  private dragOffset: Vec = { x: 0, y: 0 };
   private undoStack: Snapshot[] = [];
   private keys = new Set<string>();
   private bearX = 300;
@@ -203,10 +204,12 @@ class AfterglowGame {
       this.saveSnapshot();
       this.selected = 'light';
       this.dragMode = 'move-light';
+      this.dragOffset = { x: p.x - this.light.pos.x, y: p.y - this.light.pos.y };
     } else if (dist(p, this.mirror.pos) < 48 || this.nearMirror(p)) {
       this.saveSnapshot();
       this.selected = 'mirror';
       this.dragMode = 'move-mirror';
+      this.dragOffset = { x: p.x - this.mirror.pos.x, y: p.y - this.mirror.pos.y };
     } else {
       this.selected = null;
     }
@@ -217,11 +220,11 @@ class AfterglowGame {
     if (!this.dragMode || this.screen !== 'play' || this.paused) return;
     const p = this.toWorld(event);
     if (this.dragMode === 'move-light') {
-      this.light.pos.x = clamp(p.x, this.level.lightBounds.x, this.level.lightBounds.x + this.level.lightBounds.w);
-      this.light.pos.y = clamp(p.y, this.level.lightBounds.y, this.level.lightBounds.y + this.level.lightBounds.h);
+      this.light.pos.x = clamp(p.x - this.dragOffset.x, this.level.lightBounds.x, this.level.lightBounds.x + this.level.lightBounds.w);
+      this.light.pos.y = clamp(p.y - this.dragOffset.y, this.level.lightBounds.y, this.level.lightBounds.y + this.level.lightBounds.h);
     } else if (this.dragMode === 'move-mirror') {
-      this.mirror.pos.x = clamp(p.x, this.level.mirrorBounds.x, this.level.mirrorBounds.x + this.level.mirrorBounds.w);
-      this.mirror.pos.y = clamp(p.y, this.level.mirrorBounds.y, this.level.mirrorBounds.y + this.level.mirrorBounds.h);
+      this.mirror.pos.x = clamp(p.x - this.dragOffset.x, this.level.mirrorBounds.x, this.level.mirrorBounds.x + this.level.mirrorBounds.w);
+      this.mirror.pos.y = clamp(p.y - this.dragOffset.y, this.level.mirrorBounds.y, this.level.mirrorBounds.y + this.level.mirrorBounds.h);
     } else if (this.dragMode === 'rotate-light') {
       this.light.angle = Math.atan2(p.y - this.light.pos.y, p.x - this.light.pos.x);
     } else if (this.dragMode === 'rotate-mirror') {
