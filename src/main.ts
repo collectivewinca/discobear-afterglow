@@ -244,7 +244,7 @@ class AfterglowGame {
     this.beamOn = false;
     this.paused = false;
     this.finalMatch = 0;
-    this.selected = 'light';
+    this.selected = null;
     this.muralCtx.clearRect(0, 0, this.muralCanvas.width, this.muralCanvas.height);
   }
 
