@@ -35,7 +35,7 @@ export const level1: LevelData = {
     { id: 'centre-point', label: 'Centre crown point', colour: 'gold', points: crownCentre },
     { id: 'right-point', label: 'Right crown point', colour: 'gold', points: crownRight }
   ],
-  hiddenDilation: 1.075,
+  hiddenDilation: 1.025,
   blockers: [
     { x: 764, y: 286, w: 54, h: 286 },
     { x: 1010, y: 474, w: 124, h: 42 }
