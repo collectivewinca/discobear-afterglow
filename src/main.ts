@@ -177,9 +177,12 @@ class AfterglowGame {
 
     if (this.beamDirty) {
       const activeLights = this.lights.filter((light) => light.placed);
+      const traceMirror = this.mirror.placed
+        ? this.mirror
+        : { ...this.mirror, pos: { x: -1000, y: -1000 } };
       this.beamTraces = activeLights.map((light) => ({
         light,
-        trace: traceBeam(this.level, this.masks, light, this.mirror)
+        trace: traceBeam(this.level, this.masks, light, traceMirror)
       }));
       this.beamDirty = false;
     }
