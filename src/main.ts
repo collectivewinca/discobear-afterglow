@@ -265,6 +265,7 @@ class AfterglowGame {
     let dy = (down ? 1 : 0) - (up ? 1 : 0);
     if (this.level.theme === 'rooftop' && !this.onRooftopPlatform()) dx = 0;
     const ladder = this.level.theme === 'rooftop' && dy !== 0 ? this.nearRooftopLadder() : null;
+    if (ladder) dx = 0;
     if (this.level.theme === 'rooftop' && dy !== 0 && !ladder) dy = 0;
     this.bearMoving = dx !== 0 || dy !== 0;
     if (!this.bearMoving) return;
