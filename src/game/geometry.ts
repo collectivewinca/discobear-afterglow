@@ -69,6 +69,7 @@ export function createMasks(level: LevelData): Masks {
         y: level.wall.y + (row + 0.5) * cellH
       };
       const i = row * level.grid.cols + col;
+      if (level.wallSegments && !level.wallSegments.some((segment) => pointInRect(p, segment))) continue;
       const containingZone = level.crownZones.find((zone) => pointInPolygon(p, zone.points));
       if (containingZone) {
         target[i] = bitForColour(containingZone.colour);

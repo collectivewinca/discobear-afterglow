@@ -96,6 +96,15 @@ describe('geometry and scoring', () => {
     expect(scoreDeveloped(developed, masks).match).toBeGreaterThanOrEqual(level1.winThreshold);
   });
 
+  it('does not count the market shutter gap as paintable wall', () => {
+    const masks = createMasks(level2);
+    const col = Math.floor(((800 - level2.wall.x) / level2.wall.w) * level2.grid.cols);
+    const row = Math.floor(((450 - level2.wall.y) / level2.wall.h) * level2.grid.rows);
+    const cell = row * level2.grid.cols + col;
+    expect(masks.target[cell]).toBe(0);
+    expect(masks.hidden[cell]).toBe(0);
+  });
+
   it('can win Level 2 with magenta and cyan gelled beams', () => {
     const masks = createMasks(level2);
     const developed = new Uint8Array(masks.target.length);
