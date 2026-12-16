@@ -519,10 +519,23 @@ class AfterglowGame {
     this.bearX = snapshot.bearX;
     this.bearY = snapshot.bearY;
     this.fuel = snapshot.fuel;
+    this.restoreCollectedProps();
     this.beamOn = false;
     this.beamDirty = true;
     this.repaintMural();
     this.showToast('Undone');
+  }
+
+  private restoreCollectedProps(): void {
+    for (const spot of this.level.propSpots ?? []) {
+      if (!this.inventory.has(spot.id)) continue;
+      if (spot.kind === 'light') {
+        const light = this.lights.find((item) => item.id === spot.id);
+        if (light) light.placed = true;
+      } else if (spot.kind === 'mirror') {
+        this.mirror.placed = true;
+      }
+    }
   }
 
   private score() {
