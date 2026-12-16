@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { level1 } from '../src/data/levels.ts';
-import { createMasks, pointInPolygon, reflectDirection, scoreDeveloped, traceBeam } from '../src/game/geometry.ts';
+import { level1, level2 } from '../src/data/levels.ts';
+import { bitForColour, createMasks, pointInPolygon, reflectDirection, scoreDeveloped, traceBeam } from '../src/game/geometry.ts';
 
 describe('geometry and scoring', () => {
   it('detects points inside a polygon', () => {
@@ -94,5 +94,31 @@ describe('geometry and scoring', () => {
 
     expose(640, 810, -55);
     expect(scoreDeveloped(developed, masks).match).toBeGreaterThanOrEqual(level1.winThreshold);
+  });
+
+  it('can win Level 2 with magenta and cyan gelled beams', () => {
+    const masks = createMasks(level2);
+    const developed = new Uint8Array(masks.target.length);
+    const mirror = structuredClone(level2.mirrorStart);
+    mirror.pos = { x: 1450, y: 835 };
+    mirror.angle = 0;
+
+    const expose = (colour: 'magenta' | 'cyan', x: number, y: number, degrees: number) => {
+      const source = colour === 'magenta' ? level2.lightStart : level2.extraLights![0];
+      const light = structuredClone(source);
+      light.pos = { x, y };
+      light.angle = (degrees * Math.PI) / 180;
+      const bit = bitForColour(light.colour);
+      for (const cell of traceBeam(level2, masks, light, mirror).cells) {
+        if (masks.hidden[cell]) developed[cell] |= bit;
+      }
+    };
+
+    expose('magenta', 520, 812, -96);
+    expose('magenta', 980, 812, -84);
+    expose('cyan', 610, 812, -94);
+    expose('cyan', 1080, 812, -86);
+    const score = scoreDeveloped(developed, masks);
+    expect(score.match).toBeGreaterThanOrEqual(level2.winThreshold);
   });
 });

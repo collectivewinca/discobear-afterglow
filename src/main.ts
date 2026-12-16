@@ -1,6 +1,7 @@
 import './style.css';
-import { level1 } from './data/levels.ts';
+import { level1, levels } from './data/levels.ts';
 import {
+  bitForColour,
   clamp,
   createMasks,
   dist,
@@ -10,9 +11,10 @@ import {
   traceBeam
 } from './game/geometry.ts';
 import type { BeamTrace } from './game/geometry.ts';
-import type { LevelData, LightProp, MirrorProp, Vec } from './game/types.ts';
+import type { LevelData, LightProp, MirrorProp, Rect, Vec } from './game/types.ts';
 
-type Screen = 'title' | 'how' | 'credits' | 'story' | 'play' | 'results';
+type Screen = 'title' | 'how' | 'credits' | 'map' | 'story' | 'play' | 'results';
+type PlayMode = 'explore' | 'setup' | 'walkout';
 type DragMode = 'move-light' | 'rotate-light' | 'move-mirror' | 'rotate-mirror' | null;
 
 interface Button {
@@ -26,10 +28,22 @@ interface Button {
 }
 
 interface Snapshot {
-  light: LightProp;
+  lights: LightProp[];
   mirror: MirrorProp;
   developed: Uint8Array;
   bearX: number;
+  bearY: number;
+  fuel: number;
+}
+
+interface Selection {
+  type: 'light' | 'mirror';
+  index: number;
+}
+
+interface ColouredTrace {
+  light: LightProp;
+  trace: BeamTrace;
 }
 
 const WORLD_W = 1600;
@@ -42,28 +56,34 @@ if (!context2d) throw new Error('Canvas 2D is unavailable');
 const ctx: CanvasRenderingContext2D = context2d;
 
 class AfterglowGame {
+  private levelIndex = 0;
   private level: LevelData = level1;
   private masks = createMasks(level1);
-  private light: LightProp = structuredClone(level1.lightStart);
+  private lights: LightProp[] = [];
   private mirror: MirrorProp = structuredClone(level1.mirrorStart);
   private developed = new Uint8Array(level1.grid.cols * level1.grid.rows);
   private muralCanvas = document.createElement('canvas');
   private muralCtx: CanvasRenderingContext2D;
   private screen: Screen = 'title';
+  private mode: PlayMode = 'explore';
   private paused = false;
   private buttons: Button[] = [];
-  private scaleX = 1;
-  private scaleY = 1;
-  private selected: 'light' | 'mirror' | null = null;
+  private scale = 1;
+  private offsetX = 0;
+  private offsetY = 0;
+  private selected: Selection | null = null;
   private dragMode: DragMode = null;
+  private dragIndex = 0;
   private dragOffset: Vec = { x: 0, y: 0 };
   private dragRotationOffset = 0;
   private undoStack: Snapshot[] = [];
   private keys = new Set<string>();
-  private bearX = 300;
+  private bearX = 170;
+  private bearY = 792;
   private bearDir = 1;
+  private bearMoving = false;
   private beamOn = false;
-  private beamTrace: BeamTrace = { paths: [], cells: new Set() };
+  private beamTraces: ColouredTrace[] = [];
   private beamDirty = true;
   private toast = '';
   private toastUntil = 0;
@@ -71,13 +91,16 @@ class AfterglowGame {
   private fps = 60;
   private finalMatch = 0;
   private startTimestamp = performance.now();
+  private inventory = new Set<string>();
+  private completedLevels = new Set<number>();
+  private cart: Rect | null = null;
+  private fuel = 0;
 
   constructor() {
     const muralContext = this.muralCanvas.getContext('2d');
     if (!muralContext) throw new Error('Mural canvas unavailable');
     this.muralCtx = muralContext;
-    this.muralCanvas.width = this.level.wall.w;
-    this.muralCanvas.height = this.level.wall.h;
+    this.resetLevel();
     this.resize();
     window.addEventListener('resize', () => this.resize());
     canvas.addEventListener('pointerdown', (event) => this.pointerDown(event));
@@ -95,8 +118,9 @@ class AfterglowGame {
     canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
     canvas.style.width = `${window.innerWidth}px`;
     canvas.style.height = `${window.innerHeight}px`;
-    this.scaleX = canvas.width / WORLD_W;
-    this.scaleY = canvas.height / WORLD_H;
+    this.scale = Math.min(canvas.width / WORLD_W, canvas.height / WORLD_H);
+    this.offsetX = (canvas.width - WORLD_W * this.scale) / 2;
+    this.offsetY = (canvas.height - WORLD_H * this.scale) / 2;
   }
 
   private toWorld(event: PointerEvent): Vec {
@@ -104,8 +128,8 @@ class AfterglowGame {
     const dprX = canvas.width / rect.width;
     const dprY = canvas.height / rect.height;
     return {
-      x: ((event.clientX - rect.left) * dprX) / this.scaleX,
-      y: ((event.clientY - rect.top) * dprY) / this.scaleY
+      x: ((event.clientX - rect.left) * dprX - this.offsetX) / this.scale,
+      y: ((event.clientY - rect.top) * dprY - this.offsetY) / this.scale
     };
   }
 
@@ -120,35 +144,112 @@ class AfterglowGame {
 
   private update(dt: number, time: number): void {
     if (this.screen !== 'play' || this.paused) return;
-    const left = this.keys.has('arrowleft') || this.keys.has('a');
-    const right = this.keys.has('arrowright') || this.keys.has('d');
-    if (left !== right) {
-      this.bearDir = right ? 1 : -1;
-      this.bearX = clamp(this.bearX + this.bearDir * 260 * dt, 170, 1430);
+
+    if (this.mode === 'walkout') {
+      this.bearMoving = true;
+      this.bearDir = 1;
+      this.bearX = clamp(this.bearX + 235 * dt, 0, this.level.exitX ?? 1460);
+      if (this.bearX >= (this.level.exitX ?? 1460) - 2) {
+        this.bearMoving = false;
+        this.screen = 'results';
+      }
+    } else {
+      this.updateBearMovement(dt);
+      if (this.level.id === level1.id && this.mode === 'explore' && this.level.kitPosition) {
+        if (dist({ x: this.bearX, y: this.bearY }, this.level.kitPosition) < 90) {
+          this.mode = 'setup';
+          this.showToast('Light kit open — drag props into place');
+        }
+      }
+    }
+
+    if (this.beamOn && this.level.generator && this.fuel > 0) {
+      this.fuel = Math.max(0, this.fuel - dt);
+      if (this.fuel === 0) {
+        this.beamOn = false;
+        this.showToast('The generator is dark — pull-start it again');
+      }
     }
 
     if (this.beamDirty) {
-      this.beamTrace = traceBeam(this.level, this.masks, this.light, this.mirror);
+      const activeLights = this.lights.filter((light) => light.placed);
+      this.beamTraces = activeLights.map((light) => ({
+        light,
+        trace: traceBeam(this.level, this.masks, light, this.mirror)
+      }));
       this.beamDirty = false;
     }
     if (time > this.toastUntil) this.toast = '';
-    if (!this.beamOn) return;
+    if (!this.beamOn || !this.lightsPowered() || !this.canDevelop()) return;
 
     let changed = false;
-    for (const cell of this.beamTrace.cells) {
-      if (!this.masks.hidden[cell] || this.developed[cell]) continue;
-      this.developed[cell] = 1;
-      this.paintCell(cell);
-      changed = true;
+    for (const { light, trace } of this.beamTraces) {
+      const bit = bitForColour(light.colour);
+      for (const cell of trace.cells) {
+        if (!this.masks.hidden[cell]) continue;
+        const next = this.developed[cell] | bit;
+        if (next === this.developed[cell]) continue;
+        this.developed[cell] = next;
+        this.paintCell(cell);
+        changed = true;
+      }
     }
     if (changed) {
       const score = this.score();
       if (score.match >= this.level.winThreshold) {
         this.finalMatch = score.match;
         this.beamOn = false;
-        this.screen = 'results';
+        this.completedLevels.add(this.levelIndex);
+        this.mode = 'walkout';
+        this.selected = null;
+        this.dragMode = null;
+        this.showToast('The light path switches on');
       }
     }
+  }
+
+  private updateBearMovement(dt: number): void {
+    const left = this.keys.has('arrowleft') || this.keys.has('a');
+    const right = this.keys.has('arrowright') || this.keys.has('d');
+    const up = this.keys.has('arrowup') || this.keys.has('w');
+    const down = this.keys.has('arrowdown') || this.keys.has('s');
+    const dx = (right ? 1 : 0) - (left ? 1 : 0);
+    const dy = (down ? 1 : 0) - (up ? 1 : 0);
+    this.bearMoving = dx !== 0 || dy !== 0;
+    if (!this.bearMoving) return;
+    const length = Math.hypot(dx, dy) || 1;
+    const speed = 270;
+    const stepX = (dx / length) * speed * dt;
+    const stepY = (dy / length) * speed * dt;
+    if (dx !== 0) this.bearDir = dx > 0 ? 1 : -1;
+    const minY = this.level.theme === 'courtyard' ? 742 : 505;
+    const nx = clamp(this.bearX + stepX, 55, 1535);
+    const ny = clamp(this.bearY + stepY, minY, 850);
+
+    if (this.cart && this.rectsIntersect(this.bearBox(nx, ny), this.cart)) {
+      this.cart.x = clamp(this.cart.x + stepX, 880, 1225);
+      this.cart.y = clamp(this.cart.y + stepY, 690, 812);
+    }
+    if (!this.collidesWithWorld(nx, this.bearY)) this.bearX = nx;
+    if (!this.collidesWithWorld(this.bearX, ny)) this.bearY = ny;
+  }
+
+  private bearBox(x: number, y: number): Rect {
+    return { x: x - 20, y: y - 72, w: 40, h: 72 };
+  }
+
+  private rectsIntersect(a: Rect, b: Rect): boolean {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  private collidesWithWorld(x: number, y: number): boolean {
+    const box = this.bearBox(x, y);
+    if (this.level.theme !== 'market') return false;
+    for (const stall of this.level.stalls ?? []) {
+      const counter = { x: stall.x, y: stall.y + 104, w: stall.w, h: 66 };
+      if (this.rectsIntersect(box, counter)) return true;
+    }
+    return false;
   }
 
   private keyDown(event: KeyboardEvent): void {
@@ -157,7 +258,11 @@ class AfterglowGame {
     this.keys.add(key);
 
     if (this.screen === 'title' && key === 'enter' && !event.repeat) {
-      this.screen = 'story';
+      this.selectLevel(0);
+      return;
+    }
+    if (this.screen === 'map' && key === 'enter' && !event.repeat) {
+      this.selectLevel(this.firstIncompleteLevel());
       return;
     }
     if (this.screen === 'story' && (key === 'enter' || key === ' ') && !event.repeat) {
@@ -172,14 +277,58 @@ class AfterglowGame {
     }
     if (this.paused) return;
     if (event.repeat && key !== 'r') return;
+    if (key === 'e') {
+      this.interact();
+      return;
+    }
+    if (this.mode !== 'setup') return;
     if (key === ' ') this.toggleBeam();
     if (key === 'z') this.undo();
     if (key === 'm') {
-      this.selected = 'mirror';
-      this.showToast('Mirror selected — drag it or rotate with R');
+      if (this.mirror.placed) {
+        this.selected = { type: 'mirror', index: 0 };
+        this.showToast('Mirror selected — drag it or rotate with R');
+      }
     }
-    if (key === 'c') this.showToast('Colour gels arrive in Level 2');
-    if (key === 'r') this.rotateSelected(event.shiftKey ? -1 : 1, !event.repeat);
+    if (key === 'r') this.rotateSelected(event.shiftKey ? -1 : 1, true);
+  }
+
+  private interact(): void {
+    const bear = { x: this.bearX, y: this.bearY };
+    if (this.level.generator && dist(bear, this.level.generator.pos) < 92) {
+      this.fuel = this.level.generator.duration;
+      this.showToast('Generator running — the bulb shows remaining fuel');
+      return;
+    }
+
+    for (const spot of this.level.propSpots ?? []) {
+      if (this.inventory.has(spot.id) || dist(bear, spot.pos) > 82) continue;
+      if (spot.high && !this.highShelfReachable()) {
+        this.showToast('Push the handcart under the high shelf first');
+        return;
+      }
+      this.inventory.add(spot.id);
+      if (spot.kind === 'light') {
+        const light = this.lights.find((item) => item.id === spot.id);
+        if (light) light.placed = true;
+      }
+      if (spot.kind === 'mirror') this.mirror.placed = true;
+      this.beamDirty = true;
+      this.showToast(`${spot.label} packed into the kit`);
+      return;
+    }
+
+    if (this.level.kitPosition && dist(bear, this.level.kitPosition) < 120) {
+      this.mode = this.mode === 'setup' ? 'explore' : 'setup';
+      this.showToast(this.mode === 'setup' ? 'Light setup mode' : 'Exploring — E near the shutters returns to setup');
+      return;
+    }
+    this.showToast(this.level.theme === 'market' ? 'Search the stalls for light-kit props' : 'Walk to the light kit');
+  }
+
+  private highShelfReachable(): boolean {
+    if (!this.level.highShelf || !this.cart) return false;
+    return this.cart.x + this.cart.w >= this.level.highShelf.x - 8;
   }
 
   private pointerDown(event: PointerEvent): void {
@@ -190,47 +339,70 @@ class AfterglowGame {
         return;
       }
     }
-    if (this.screen !== 'play' || this.paused) return;
+    if (this.screen !== 'play' || this.paused || this.mode !== 'setup') return;
 
-    const lightHandle = this.lightHandle();
-    const mirrorHandle = this.mirrorHandle();
-    if (dist(p, lightHandle) < 25) {
+    for (let index = this.lights.length - 1; index >= 0; index--) {
+      const light = this.lights[index];
+      if (!light.placed) continue;
+      const handle = this.lightHandle(light);
+      if (dist(p, handle) < 25) {
+        this.saveSnapshot();
+        this.selected = { type: 'light', index };
+        this.dragIndex = index;
+        this.dragMode = 'rotate-light';
+        this.dragRotationOffset = light.angle - Math.atan2(p.y - light.pos.y, p.x - light.pos.x);
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
+    }
+    if (this.mirror.placed) {
+      const mirrorHandle = this.mirrorHandle();
+      if (dist(p, mirrorHandle) < 25) {
+        this.saveSnapshot();
+        this.selected = { type: 'mirror', index: 0 };
+        this.dragMode = 'rotate-mirror';
+        this.dragRotationOffset = this.mirror.angle - Math.atan2(p.y - this.mirror.pos.y, p.x - this.mirror.pos.x);
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
+    }
+    for (let index = this.lights.length - 1; index >= 0; index--) {
+      const light = this.lights[index];
+      if (!light.placed) continue;
+      if (dist(p, light.pos) < 42) {
+        this.saveSnapshot();
+        this.selected = { type: 'light', index };
+        this.dragIndex = index;
+        this.dragMode = 'move-light';
+        this.dragOffset = { x: p.x - light.pos.x, y: p.y - light.pos.y };
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
+    }
+    if (this.mirror.placed && (dist(p, this.mirror.pos) < 48 || this.nearMirror(p))) {
       this.saveSnapshot();
-      this.selected = 'light';
-      this.dragMode = 'rotate-light';
-      this.dragRotationOffset = this.light.angle - Math.atan2(p.y - this.light.pos.y, p.x - this.light.pos.x);
-    } else if (dist(p, mirrorHandle) < 25) {
-      this.saveSnapshot();
-      this.selected = 'mirror';
-      this.dragMode = 'rotate-mirror';
-      this.dragRotationOffset = this.mirror.angle - Math.atan2(p.y - this.mirror.pos.y, p.x - this.mirror.pos.x);
-    } else if (dist(p, this.light.pos) < 42) {
-      this.saveSnapshot();
-      this.selected = 'light';
-      this.dragMode = 'move-light';
-      this.dragOffset = { x: p.x - this.light.pos.x, y: p.y - this.light.pos.y };
-    } else if (dist(p, this.mirror.pos) < 48 || this.nearMirror(p)) {
-      this.saveSnapshot();
-      this.selected = 'mirror';
+      this.selected = { type: 'mirror', index: 0 };
       this.dragMode = 'move-mirror';
       this.dragOffset = { x: p.x - this.mirror.pos.x, y: p.y - this.mirror.pos.y };
-    } else {
-      this.selected = null;
+      canvas.setPointerCapture(event.pointerId);
+      return;
     }
-    canvas.setPointerCapture(event.pointerId);
+    this.selected = null;
   }
 
   private pointerMove(event: PointerEvent): void {
-    if (!this.dragMode || this.screen !== 'play' || this.paused) return;
+    if (!this.dragMode || this.screen !== 'play' || this.paused || this.mode !== 'setup') return;
     const p = this.toWorld(event);
     if (this.dragMode === 'move-light') {
-      this.light.pos.x = clamp(p.x - this.dragOffset.x, this.level.lightBounds.x, this.level.lightBounds.x + this.level.lightBounds.w);
-      this.light.pos.y = clamp(p.y - this.dragOffset.y, this.level.lightBounds.y, this.level.lightBounds.y + this.level.lightBounds.h);
+      const light = this.lights[this.dragIndex];
+      light.pos.x = clamp(p.x - this.dragOffset.x, this.level.lightBounds.x, this.level.lightBounds.x + this.level.lightBounds.w);
+      light.pos.y = clamp(p.y - this.dragOffset.y, this.level.lightBounds.y, this.level.lightBounds.y + this.level.lightBounds.h);
     } else if (this.dragMode === 'move-mirror') {
       this.mirror.pos.x = clamp(p.x - this.dragOffset.x, this.level.mirrorBounds.x, this.level.mirrorBounds.x + this.level.mirrorBounds.w);
       this.mirror.pos.y = clamp(p.y - this.dragOffset.y, this.level.mirrorBounds.y, this.level.mirrorBounds.y + this.level.mirrorBounds.h);
     } else if (this.dragMode === 'rotate-light') {
-      this.light.angle = Math.atan2(p.y - this.light.pos.y, p.x - this.light.pos.x) + this.dragRotationOffset;
+      const light = this.lights[this.dragIndex];
+      light.angle = Math.atan2(p.y - light.pos.y, p.x - light.pos.x) + this.dragRotationOffset;
     } else if (this.dragMode === 'rotate-mirror') {
       this.mirror.angle = Math.atan2(p.y - this.mirror.pos.y, p.x - this.mirror.pos.x) + this.dragRotationOffset;
     }
@@ -241,6 +413,18 @@ class AfterglowGame {
     this.dragMode = null;
   }
 
+  private selectLevel(index: number): void {
+    this.levelIndex = clamp(index, 0, levels.length - 1);
+    this.level = levels[this.levelIndex];
+    this.masks = createMasks(this.level);
+    this.screen = 'story';
+  }
+
+  private firstIncompleteLevel(): number {
+    for (let i = 0; i < levels.length; i++) if (!this.completedLevels.has(i)) return i;
+    return levels.length - 1;
+  }
+
   private startLevel(): void {
     this.resetLevel();
     this.screen = 'play';
@@ -248,22 +432,48 @@ class AfterglowGame {
   }
 
   private resetLevel(): void {
-    this.light = structuredClone(this.level.lightStart);
+    this.lights = [this.level.lightStart, ...(this.level.extraLights ?? [])].map((light) => structuredClone(light));
     this.mirror = structuredClone(this.level.mirrorStart);
     this.developed = new Uint8Array(this.level.grid.cols * this.level.grid.rows);
     this.undoStack = [];
-    this.bearX = 300;
+    this.bearX = this.level.theme === 'market' ? 55 : 170;
+    this.bearY = this.level.theme === 'market' ? 790 : 792;
+    this.bearDir = 1;
+    this.bearMoving = false;
+    this.mode = 'explore';
     this.beamOn = false;
     this.paused = false;
     this.finalMatch = 0;
     this.toast = '';
     this.toastUntil = 0;
     this.selected = null;
+    this.dragMode = null;
+    this.inventory = new Set<string>();
+    this.cart = this.level.cart ? structuredClone(this.level.cart) : null;
+    this.fuel = 0;
     this.beamDirty = true;
+    this.muralCanvas.width = this.level.wall.w;
+    this.muralCanvas.height = this.level.wall.h;
     this.muralCtx.clearRect(0, 0, this.muralCanvas.width, this.muralCanvas.height);
   }
 
+  private lightsPowered(): boolean {
+    return !this.level.generator || this.fuel > 0;
+  }
+
+  private canDevelop(): boolean {
+    return this.level.id !== 'les-night-market' || this.inventory.has('train-stencil-mask');
+  }
+
   private toggleBeam(): void {
+    if (!this.lightsPowered()) {
+      this.showToast('Pull-start the generator before switching on the work lights');
+      return;
+    }
+    if (!this.canDevelop()) {
+      this.showToast('Find the train stencil mask before developing these shutters');
+      return;
+    }
     if (!this.beamOn) this.saveSnapshot();
     this.beamOn = !this.beamOn;
     this.showToast(this.beamOn ? 'Light developing paint' : 'Light paused — aim the next beam');
@@ -276,17 +486,19 @@ class AfterglowGame {
     }
     if (saveUndo) this.saveSnapshot();
     const amount = direction * (Math.PI / 24);
-    if (this.selected === 'light') this.light.angle += amount;
+    if (this.selected.type === 'light') this.lights[this.selected.index].angle += amount;
     else this.mirror.angle += amount;
     this.beamDirty = true;
   }
 
   private saveSnapshot(): void {
     this.undoStack.push({
-      light: structuredClone(this.light),
+      lights: structuredClone(this.lights),
       mirror: structuredClone(this.mirror),
       developed: new Uint8Array(this.developed),
-      bearX: this.bearX
+      bearX: this.bearX,
+      bearY: this.bearY,
+      fuel: this.fuel
     });
     if (this.undoStack.length > 60) this.undoStack.shift();
   }
@@ -297,10 +509,12 @@ class AfterglowGame {
       this.showToast('Nothing to undo');
       return;
     }
-    this.light = snapshot.light;
+    this.lights = snapshot.lights;
     this.mirror = snapshot.mirror;
     this.developed = new Uint8Array(snapshot.developed);
     this.bearX = snapshot.bearX;
+    this.bearY = snapshot.bearY;
+    this.fuel = snapshot.fuel;
     this.beamOn = false;
     this.beamDirty = true;
     this.repaintMural();
@@ -311,10 +525,33 @@ class AfterglowGame {
     return scoreDeveloped(this.developed, this.masks);
   }
 
+  private colourForBits(bits: number): string {
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    if (bits & bitForColour('gold')) {
+      r += 248;
+      g += 197;
+      b += 48;
+    }
+    if (bits & bitForColour('magenta')) {
+      r += 245;
+      g += 54;
+      b += 205;
+    }
+    if (bits & bitForColour('cyan')) {
+      r += 45;
+      g += 210;
+      b += 245;
+    }
+    return `rgb(${Math.min(255, r)},${Math.min(255, g)},${Math.min(255, b)})`;
+  }
+
   private paintCell(cell: number): void {
     const col = cell % this.level.grid.cols;
     const row = Math.floor(cell / this.level.grid.cols);
-    this.muralCtx.fillStyle = this.masks.target[cell] ? '#f8c530' : '#8f681d';
+    const bits = this.developed[cell];
+    this.muralCtx.fillStyle = bits ? this.colourForBits(bits) : 'rgba(0,0,0,0)';
     this.muralCtx.fillRect(col * this.masks.cellW, row * this.masks.cellH, this.masks.cellW + 0.35, this.masks.cellH + 0.35);
   }
 
@@ -327,7 +564,7 @@ class AfterglowGame {
 
   private showToast(text: string): void {
     this.toast = text;
-    this.toastUntil = performance.now() + 2200;
+    this.toastUntil = performance.now() + 2400;
   }
 
   private nearMirror(p: Vec): boolean {
@@ -337,10 +574,10 @@ class AfterglowGame {
     return dist(p, { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }) < 22;
   }
 
-  private lightHandle(): Vec {
+  private lightHandle(light: LightProp): Vec {
     return {
-      x: clamp(this.light.pos.x + Math.cos(this.light.angle) * 74, 24, WORLD_W - 24),
-      y: clamp(this.light.pos.y + Math.sin(this.light.angle) * 74, 24, WORLD_H - 24)
+      x: clamp(light.pos.x + Math.cos(light.angle) * 74, 24, WORLD_W - 24),
+      y: clamp(light.pos.y + Math.sin(light.angle) * 74, 24, WORLD_H - 24)
     };
   }
 
@@ -352,12 +589,16 @@ class AfterglowGame {
   }
 
   private render(time: number): void {
-    ctx.setTransform(this.scaleX, 0, 0, this.scaleY, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#02040a';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(this.scale, 0, 0, this.scale, this.offsetX, this.offsetY);
     this.buttons = [];
 
     if (this.screen === 'title') this.drawTitle(time);
     else if (this.screen === 'how') this.drawHow();
     else if (this.screen === 'credits') this.drawCredits();
+    else if (this.screen === 'map') this.drawMap();
     else if (this.screen === 'story') this.drawStory();
     else if (this.screen === 'play') this.drawPlay(time);
     else this.drawResults();
@@ -365,7 +606,7 @@ class AfterglowGame {
 
   private drawTitle(time: number): void {
     this.drawCityBackdrop();
-    this.drawBear(790, 575, 1.45, time);
+    this.drawBear(1165, 620, 1.35, time);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f7ca45';
     ctx.font = '900 82px system-ui, sans-serif';
@@ -375,24 +616,25 @@ class AfterglowGame {
     ctx.fillText('AFTERGLOW', WORLD_W / 2, 242);
     ctx.fillStyle = '#aeb9cf';
     ctx.font = '24px system-ui, sans-serif';
-    ctx.fillText('A light-reactive street-art puzzle', WORLD_W / 2, 292);
-    this.drawButton('Play', 690, 365, 220, 58, () => (this.screen = 'story'), true);
-    this.drawButton('How to play', 690, 438, 220, 54, () => (this.screen = 'how'));
-    this.drawButton('Credits', 690, 507, 220, 54, () => (this.screen = 'credits'));
+    ctx.fillText('An action-adventure light circuit', WORLD_W / 2, 292);
+    this.drawButton('Play', 690, 365, 220, 58, () => this.selectLevel(this.firstIncompleteLevel()), true);
+    this.drawButton('Night map', 690, 438, 220, 54, () => (this.screen = 'map'));
+    this.drawButton('How to play', 690, 507, 220, 54, () => (this.screen = 'how'));
+    this.drawButton('Credits', 690, 576, 220, 54, () => (this.screen = 'credits'));
     ctx.fillStyle = '#6f7f99';
     ctx.font = '18px system-ui, sans-serif';
-    ctx.fillText('OpenGame Game Jam #1 vertical slice', WORLD_W / 2, 845);
+    ctx.fillText('OpenGame Game Jam #1', WORLD_W / 2, 845);
   }
 
   private drawHow(): void {
     this.drawPanel('How to play', [
-      'Drag the work light along the floor. Drag its round handle to aim the beam.',
-      'Drag the mirror onto the wall and rotate it with its handle or R.',
-      'Press Space or Develop to switch the beam on. Paint develops where light lands.',
-      'Match the faint chalk crown. Gold inside the stencil scores; overspray outside costs score.',
-      'R rotates the selected prop. M selects the mirror. Z undoes the last action.',
-      'C is a colour-gel stub for Level 2. Esc opens pause. A/D or arrows move Discobear.',
-      'Win at 85% match. The scaffold and sign block light, so use the mirror bounce.'
+      'Move Discobear with the arrow keys or WASD. Press E to use kits, props and the generator.',
+      'Walk up to a light kit or shutter station to enter light-setup mode.',
+      'Drag a work light or mirror. Drag a round handle, or press R, to turn it.',
+      'Press Space to develop the hidden paint. Match the chalk stencil. Z undoes.',
+      'In the market, find the gelled lights, mirror and stencil mask in the stalls.',
+      'Push the handcart under the high shelf, then pull-start the generator for light.',
+      'Esc pauses. Lights, mirrors, colour gels, masks and shadows shape each mural.'
     ]);
     this.drawButton('Back', 690, 744, 220, 54, () => (this.screen = 'title'));
   }
@@ -402,87 +644,210 @@ class AfterglowGame {
       'Discobear: Afterglow — original game, character, code and greybox art created during the jam.',
       'Engine: TypeScript, Vite and plain Canvas 2D.',
       'No imported art, no external fonts, no network services, no tracking.',
-      'Story text is placeholder and marked TBD for the jam rewrite.'
+      'No sponsor credits are shown because no sponsor assets or services are in this build.'
     ]);
     this.drawButton('Back', 690, 744, 220, 54, () => (this.screen = 'title'));
   }
 
+  private drawMap(): void {
+    this.drawCityBackdrop();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f7ca45';
+    ctx.font = '900 48px system-ui, sans-serif';
+    ctx.fillText('THE AFTERGLOW CIRCUIT', WORLD_W / 2, 135);
+    ctx.strokeStyle = 'rgba(247,202,69,0.42)';
+    ctx.lineWidth = 6;
+    ctx.setLineDash([18, 16]);
+    ctx.beginPath();
+    ctx.moveTo(365, 470);
+    ctx.bezierCurveTo(580, 335, 855, 585, 1215, 405);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const stations = [
+      { x: 365, y: 470, label: 'Soho', level: 0 },
+      { x: 800, y: 500, label: 'Lower East Side', level: 1 },
+      { x: 1215, y: 405, label: 'Bushwick — next session', level: -1 }
+    ];
+    for (const station of stations) {
+      const lit = station.level >= 0 && this.completedLevels.has(station.level);
+      ctx.fillStyle = lit ? '#f7ca45' : station.level >= 0 ? '#40506d' : '#263147';
+      ctx.beginPath();
+      ctx.arc(station.x, station.y, lit ? 31 : 25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#dce8ff';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = '#dce8ff';
+      ctx.font = '20px system-ui, sans-serif';
+      ctx.fillText(station.label, station.x, station.y + 65);
+      if (station.level >= 0) {
+        this.drawButton(this.completedLevels.has(station.level) ? 'Replay' : 'Start', station.x - 72, station.y + 86, 144, 44, () => this.selectLevel(station.level), station.level === this.firstIncompleteLevel());
+      }
+    }
+    this.drawButton('Back to title', 675, 765, 250, 54, () => (this.screen = 'title'));
+  }
+
   private drawStory(): void {
     this.drawCityBackdrop();
-    ctx.fillStyle = 'rgba(8, 12, 22, 0.86)';
-    this.roundRect(440, 175, 720, 430, 24, true);
+    ctx.fillStyle = 'rgba(8, 12, 22, 0.88)';
+    this.roundRect(380, 150, 840, 500, 24, true);
     ctx.strokeStyle = '#64718e';
     ctx.lineWidth = 3;
-    this.roundRect(440, 175, 720, 430, 24, false);
+    this.roundRect(380, 150, 840, 500, 24, false);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f7ca45';
     ctx.font = '800 34px system-ui, sans-serif';
-    ctx.fillText(this.level.name.toUpperCase(), WORLD_W / 2, 248);
+    ctx.fillText(this.level.name.toUpperCase(), WORLD_W / 2, 232);
     ctx.fillStyle = '#e6ebf5';
-    ctx.font = '28px system-ui, sans-serif';
-    ctx.fillText('Story text TBD', WORLD_W / 2, 342);
-    ctx.fillStyle = '#8f9bb2';
-    ctx.font = '20px system-ui, sans-serif';
-    ctx.fillText('Placeholder story card — final text is being rewritten.', WORLD_W / 2, 392);
-    this.drawButton('Start Level 1', 655, 485, 290, 60, () => this.startLevel(), true);
-    this.drawButton('Back', 690, 654, 220, 52, () => (this.screen = 'title'));
+    ctx.font = '25px system-ui, sans-serif';
+    this.drawWrappedText(this.level.story, WORLD_W / 2, 315, 680, 38, 'center');
+    this.drawButton('Start station', 655, 505, 290, 60, () => this.startLevel(), true);
+    this.drawButton('Back', 690, 674, 220, 52, () => (this.screen = 'title'));
   }
 
   private drawResults(): void {
     this.drawCityBackdrop();
     ctx.fillStyle = 'rgba(7, 11, 19, 0.9)';
-    this.roundRect(455, 145, 690, 575, 26, true);
+    this.roundRect(455, 125, 690, 620, 26, true);
     ctx.strokeStyle = '#f7ca45';
     ctx.lineWidth = 4;
-    this.roundRect(455, 145, 690, 575, 26, false);
+    this.roundRect(455, 125, 690, 620, 26, false);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f7ca45';
-    ctx.font = '900 48px system-ui, sans-serif';
-    ctx.fillText('MURAL COMPLETE', WORLD_W / 2, 235);
+    ctx.font = '900 45px system-ui, sans-serif';
+    ctx.fillText('STATION LIT', WORLD_W / 2, 205);
     ctx.fillStyle = '#edf2ff';
-    ctx.font = '700 72px system-ui, sans-serif';
-    ctx.fillText(`${this.finalMatch.toFixed(1)}%`, WORLD_W / 2, 330);
+    ctx.font = '700 68px system-ui, sans-serif';
+    ctx.fillText(`${this.finalMatch.toFixed(1)}%`, WORLD_W / 2, 292);
     ctx.fillStyle = '#aeb9cf';
-    ctx.font = '24px system-ui, sans-serif';
-    ctx.fillText('match with the chalk crown', WORLD_W / 2, 370);
-    ctx.font = '21px system-ui, sans-serif';
-    ctx.fillText('Props used: white work light + mirror', WORLD_W / 2, 435);
-    ctx.fillText('More streets coming', WORLD_W / 2, 480);
-    this.drawButton('Replay', 650, 535, 300, 56, () => this.startLevel(), true);
-    this.drawButton('Back to title', 650, 610, 300, 54, () => {
+    ctx.font = '23px system-ui, sans-serif';
+    ctx.fillText('match with the stencil', WORLD_W / 2, 330);
+    ctx.fillStyle = '#e6ebf5';
+    ctx.font = '22px system-ui, sans-serif';
+    this.drawWrappedText(this.level.winText, WORLD_W / 2, 390, 555, 32, 'center');
+    ctx.fillStyle = '#aeb9cf';
+    ctx.font = '20px system-ui, sans-serif';
+    ctx.fillText(`Props used: ${this.placedPropCount()}`, WORLD_W / 2, 500);
+    const hasNext = this.levelIndex + 1 < levels.length;
+    this.drawButton(hasNext ? 'Next station' : 'Night map', 650, 535, 300, 56, () => {
+      if (hasNext) this.selectLevel(this.levelIndex + 1);
+      else this.screen = 'map';
+    }, true);
+    this.drawButton('Replay', 650, 610, 300, 54, () => this.startLevel());
+    this.drawButton('Title', 650, 679, 300, 52, () => {
       this.resetLevel();
       this.screen = 'title';
     });
   }
 
+  private placedPropCount(): number {
+    let count = this.lights.filter((light) => light.placed).length;
+    if (this.mirror.placed) count++;
+    if (this.inventory.has('train-stencil-mask')) count++;
+    return count;
+  }
+
   private drawPlay(time: number): void {
-    this.drawRoom();
+    this.drawScene(time);
     this.drawWall();
     this.drawMuralAndStencil();
     this.drawBlockers();
+    this.drawLevelObjects(time);
     this.drawBeam();
-    this.drawProps(time);
-    this.drawBear(this.bearX, 792, 0.72, time);
-    this.drawHud();
+    if (this.mode !== 'explore') this.drawProps(time);
+    this.drawBear(this.bearX, this.bearY, 0.72, time);
+    this.drawHud(time);
     if (this.paused) {
       this.buttons = [];
       this.drawPause();
     }
   }
 
-  private drawRoom(): void {
-    ctx.fillStyle = '#111827';
+  private drawScene(time: number): void {
+    ctx.fillStyle = this.level.theme === 'market' ? '#0b1020' : '#111827';
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-    ctx.fillStyle = '#171e2d';
-    ctx.fillRect(0, 700, WORLD_W, 200);
-    ctx.fillStyle = '#202939';
-    for (let x = 0; x < WORLD_W; x += 92) ctx.fillRect(x, 700, 3, 200);
-    ctx.fillStyle = '#0b0f18';
-    ctx.fillRect(0, 704, WORLD_W, 8);
+    if (this.level.theme === 'market') {
+      ctx.fillStyle = '#141b2c';
+      ctx.fillRect(0, 690, WORLD_W, 210);
+      ctx.fillStyle = '#0a0e19';
+      ctx.fillRect(0, 0, WORLD_W, 96);
+      ctx.fillStyle = '#273147';
+      for (let x = -40; x < WORLD_W; x += 150) {
+        ctx.save();
+        ctx.translate(x, 92);
+        ctx.rotate(-0.12);
+        ctx.fillRect(0, 0, 190, 22);
+        ctx.restore();
+      }
+      ctx.fillStyle = '#1d2638';
+      ctx.fillRect(0, 96, WORLD_W, 20);
+      ctx.fillStyle = '#202939';
+      for (let x = 0; x < WORLD_W; x += 92) ctx.fillRect(x, 690, 3, 210);
+    } else {
+      ctx.fillStyle = '#171e2d';
+      ctx.fillRect(0, 700, WORLD_W, 200);
+      ctx.fillStyle = '#202939';
+      for (let x = 0; x < WORLD_W; x += 92) ctx.fillRect(x, 700, 3, 200);
+      ctx.fillStyle = '#0b0f18';
+      ctx.fillRect(0, 704, WORLD_W, 8);
+      this.drawLanterns(time);
+    }
+  }
+
+  private drawLanterns(time: number): void {
+    const lit = this.mode === 'walkout' || this.score().match >= this.level.winThreshold;
+    ctx.strokeStyle = 'rgba(190,200,220,0.34)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(285, 92);
+    ctx.quadraticCurveTo(800, 155, 1330, 88);
+    ctx.stroke();
+    for (let i = 0; i < 9; i++) {
+      const x = 350 + i * 112;
+      const y = 108 + Math.sin(i * 1.7) * 15;
+      const glow = lit ? 0.55 + Math.sin(time / 300 + i) * 0.12 : 0;
+      if (lit) {
+        const gradient = ctx.createRadialGradient(x, y, 5, x, y, 44);
+        gradient.addColorStop(0, `rgba(255,207,100,${glow})`);
+        gradient.addColorStop(1, 'rgba(255,207,100,0)');
+        ctx.fillStyle = gradient;
+        ctx.beginPath();
+        ctx.arc(x, y, 44, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = lit ? '#ffd984' : '#6d6370';
+      ctx.beginPath();
+      ctx.ellipse(x, y, 15, 22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#302b35';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
   }
 
   private drawWall(): void {
     const wall = this.level.wall;
+    if (this.level.wallSegments) {
+      for (const segment of this.level.wallSegments) {
+        ctx.fillStyle = '#252d3b';
+        ctx.fillRect(segment.x - 12, segment.y - 12, segment.w + 24, segment.h + 24);
+        ctx.fillStyle = '#414a59';
+        ctx.fillRect(segment.x, segment.y, segment.w, segment.h);
+        ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+        ctx.lineWidth = 2;
+        for (let y = segment.y + 18; y < segment.y + segment.h; y += 24) {
+          ctx.beginPath();
+          ctx.moveTo(segment.x, y);
+          ctx.lineTo(segment.x + segment.w, y);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = '#171d29';
+      ctx.fillRect(wall.x + wall.w / 2 - 38, wall.y - 10, 76, wall.h + 20);
+      return;
+    }
+
     ctx.fillStyle = '#303743';
     ctx.fillRect(wall.x - 20, wall.y - 20, wall.w + 40, wall.h + 40);
     ctx.fillStyle = '#454a52';
@@ -507,14 +872,25 @@ class AfterglowGame {
     const wall = this.level.wall;
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.muralCanvas, wall.x, wall.y, wall.w, wall.h);
+    if (this.level.wallSegments) {
+      for (const segment of this.level.wallSegments) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(segment.x, segment.y, segment.w, segment.h);
+        ctx.clip();
+        ctx.drawImage(this.muralCanvas, wall.x, wall.y, wall.w, wall.h);
+        ctx.restore();
+      }
+    } else {
+      ctx.drawImage(this.muralCanvas, wall.x, wall.y, wall.w, wall.h);
+    }
     ctx.restore();
 
     ctx.save();
-    ctx.strokeStyle = 'rgba(232, 238, 244, 0.35)';
     ctx.lineWidth = 3;
     ctx.setLineDash([10, 9]);
     for (const zone of this.level.crownZones) {
+      ctx.strokeStyle = zone.colour === 'cyan' ? 'rgba(102,224,255,0.38)' : zone.colour === 'magenta' ? 'rgba(255,112,221,0.38)' : 'rgba(232, 238, 244, 0.35)';
       ctx.beginPath();
       zone.points.forEach((p, index) => (index === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
       ctx.closePath();
@@ -524,81 +900,278 @@ class AfterglowGame {
     ctx.fillStyle = 'rgba(232,238,244,0.28)';
     ctx.font = '18px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('chalk crown stencil', 830, 635);
+    ctx.fillText(this.level.theme === 'market' ? 'chalk train stencil' : 'chalk crown stencil', wall.x + wall.w / 2, wall.y + wall.h - 18);
     ctx.restore();
   }
 
   private drawBlockers(): void {
     for (const [index, blocker] of this.level.blockers.entries()) {
-      ctx.fillStyle = index === 0 ? '#202631' : '#272230';
+      const label = this.level.blockerLabels?.[index] ?? 'shadow';
+      const shadow = label.includes('shadow');
+      ctx.fillStyle = shadow ? 'rgba(5,8,15,0.58)' : index === 0 ? '#202631' : '#272230';
       ctx.fillRect(blocker.x, blocker.y, blocker.w, blocker.h);
-      ctx.strokeStyle = '#6b7280';
+      ctx.strokeStyle = shadow ? 'rgba(30,38,52,0.75)' : '#6b7280';
       ctx.lineWidth = 3;
       ctx.strokeRect(blocker.x, blocker.y, blocker.w, blocker.h);
       ctx.fillStyle = '#7c8698';
       ctx.font = '15px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(index === 0 ? 'scaffold' : 'sign', blocker.x + blocker.w / 2, blocker.y + blocker.h / 2 + 5);
+      ctx.fillText(label, blocker.x + blocker.w / 2, blocker.y + blocker.h / 2 + 5);
     }
+  }
+
+  private drawLevelObjects(time: number): void {
+    if (this.level.theme === 'market') this.drawMarketObjects(time);
+    if (this.level.theme === 'courtyard' && this.mode === 'explore') this.drawKitCrate();
+    if (this.mode === 'walkout') this.drawLitPath(time);
+  }
+
+  private drawKitCrate(): void {
+    const kit = this.level.kitPosition;
+    if (!kit) return;
+    ctx.fillStyle = '#4a3628';
+    this.roundRect(kit.x - 42, kit.y - 30, 84, 55, 8, true);
+    ctx.strokeStyle = '#a77b45';
+    ctx.lineWidth = 3;
+    this.roundRect(kit.x - 42, kit.y - 30, 84, 55, 8, false);
+    ctx.fillStyle = '#f7ca45';
+    ctx.font = '16px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('light kit', kit.x, kit.y + 5);
+  }
+
+  private drawMarketObjects(time: number): void {
+    ctx.fillStyle = '#273147';
+    ctx.fillRect(830, 132, 380, 34);
+    ctx.fillStyle = '#55364d';
+    for (let x = 830; x < 1210; x += 48) {
+      ctx.beginPath();
+      ctx.moveTo(x, 166);
+      ctx.lineTo(x + 24, 194);
+      ctx.lineTo(x + 48, 166);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = '#dce8ff';
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('hanging awning', 1020, 154);
+
+    for (const [index, stall] of (this.level.stalls ?? []).entries()) {
+      ctx.fillStyle = ['#392b42', '#28394a', '#423227'][index % 3];
+      this.roundRect(stall.x, stall.y, stall.w, stall.h, 8, true);
+      ctx.fillStyle = ['#744b7f', '#41758c', '#8a6641'][index % 3];
+      ctx.fillRect(stall.x - 10, stall.y - 24, stall.w + 20, 42);
+      ctx.fillStyle = '#151b29';
+      ctx.fillRect(stall.x, stall.y + 66, stall.w, 12);
+      ctx.strokeStyle = '#66738b';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(stall.x, stall.y, stall.w, stall.h);
+    }
+
+    for (const spot of this.level.propSpots ?? []) {
+      if (this.inventory.has(spot.id)) continue;
+      this.drawPickup(spot.pos, spot.kind, spot.label, spot.high ? '#f7ca45' : '#dce8ff');
+    }
+
+    if (this.level.highShelf) {
+      const shelf = this.level.highShelf;
+      ctx.strokeStyle = '#7d6b54';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(shelf.x, shelf.y + shelf.h);
+      ctx.lineTo(shelf.x + shelf.w, shelf.y + shelf.h);
+      ctx.stroke();
+      ctx.fillStyle = '#9aa5b8';
+      ctx.font = '15px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('high shelf', shelf.x + shelf.w / 2, shelf.y + shelf.h + 22);
+    }
+
+    if (this.cart) {
+      ctx.fillStyle = '#7c5b2f';
+      this.roundRect(this.cart.x, this.cart.y, this.cart.w, this.cart.h - 16, 7, true);
+      ctx.strokeStyle = '#d5a84f';
+      ctx.lineWidth = 4;
+      this.roundRect(this.cart.x, this.cart.y, this.cart.w, this.cart.h - 16, 7, false);
+      ctx.strokeStyle = '#c6d0df';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(this.cart.x + 8, this.cart.y + 8);
+      ctx.lineTo(this.cart.x - 24, this.cart.y - 24);
+      ctx.stroke();
+      ctx.fillStyle = '#171d29';
+      ctx.beginPath();
+      ctx.arc(this.cart.x + 20, this.cart.y + this.cart.h - 8, 11, 0, Math.PI * 2);
+      ctx.arc(this.cart.x + this.cart.w - 20, this.cart.y + this.cart.h - 8, 11, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (this.level.generator) this.drawGenerator(time, this.level.generator.pos);
+    if ((this.mode === 'walkout' || this.completedLevels.has(this.levelIndex)) && this.level.theme === 'market') this.drawStringLights(time);
+  }
+
+  private drawPickup(pos: Vec, kind: string, label: string, colour: string): void {
+    ctx.save();
+    ctx.translate(pos.x, pos.y);
+    if (kind === 'light') {
+      ctx.fillStyle = label.includes('cyan') ? '#45d8f5' : '#f35fd0';
+      this.roundRect(-15, -28, 34, 30, 7, true);
+      ctx.strokeStyle = '#dce8ff';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-18, 28);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(18, 28);
+      ctx.stroke();
+    } else if (kind === 'mirror') {
+      ctx.strokeStyle = '#a9d8ff';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(-26, 18);
+      ctx.lineTo(26, -18);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#293143';
+      this.roundRect(-28, -22, 56, 44, 6, true);
+      ctx.strokeStyle = '#f7ca45';
+      ctx.lineWidth = 3;
+      this.roundRect(-28, -22, 56, 44, 6, false);
+      ctx.fillStyle = '#f7ca45';
+      ctx.fillRect(-16, -7, 32, 14);
+    }
+    ctx.fillStyle = colour;
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`E — ${label}`, 0, 48);
+    ctx.restore();
+  }
+
+  private drawGenerator(time: number, pos: Vec): void {
+    ctx.fillStyle = '#333d4f';
+    this.roundRect(pos.x - 48, pos.y - 45, 96, 70, 9, true);
+    ctx.strokeStyle = '#8995aa';
+    ctx.lineWidth = 3;
+    this.roundRect(pos.x - 48, pos.y - 45, 96, 70, 9, false);
+    ctx.strokeStyle = '#d6deed';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(pos.x + 42, pos.y - 26);
+    ctx.lineTo(pos.x + 72, pos.y - 48);
+    ctx.stroke();
+    const running = this.fuel > 0;
+    const flicker = running ? 0.72 + Math.sin(time / 72) * 0.18 : 0.12;
+    ctx.fillStyle = `rgba(255,218,100,${flicker})`;
+    ctx.beginPath();
+    ctx.arc(pos.x - 22, pos.y - 18, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#dce8ff';
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('E — pull-start', pos.x, pos.y + 48);
+  }
+
+  private drawStringLights(time: number): void {
+    ctx.strokeStyle = 'rgba(247,202,69,0.5)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(385, 660);
+    ctx.quadraticCurveTo(800, 720, 1220, 660);
+    ctx.stroke();
+    for (let i = 0; i < 13; i++) {
+      const x = 410 + i * 64;
+      const y = 665 + Math.sin(i / 12 * Math.PI) * 34;
+      ctx.fillStyle = `rgba(255,216,118,${0.65 + Math.sin(time / 180 + i) * 0.2})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private drawLitPath(time: number): void {
+    ctx.strokeStyle = 'rgba(247,202,69,0.7)';
+    ctx.lineWidth = 7;
+    ctx.setLineDash([8, 18]);
+    ctx.lineDashOffset = -time / 35;
+    ctx.beginPath();
+    ctx.moveTo(this.bearX - 20, 842);
+    ctx.lineTo(this.level.exitX ?? 1460, 842);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   private drawBeam(): void {
-    const active = this.beamOn;
-    const preview = this.selected === 'light' || this.dragMode !== null;
+    const active = this.beamOn && this.lightsPowered();
+    const preview = this.mode === 'setup' && (this.selected !== null || this.dragMode !== null);
     if (!active && !preview) return;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    for (const path of this.beamTrace.paths) {
-      if (path.length < 2) continue;
-      ctx.beginPath();
-      ctx.moveTo(path[0].x, path[0].y);
-      for (let i = 1; i < path.length; i++) ctx.lineTo(path[i].x, path[i].y);
-      ctx.strokeStyle = active ? 'rgba(255, 232, 140, 0.18)' : 'rgba(178, 210, 255, 0.075)';
-      ctx.lineWidth = active ? 18 : 12;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-      ctx.strokeStyle = active ? 'rgba(255, 250, 205, 0.34)' : 'rgba(205, 225, 255, 0.16)';
-      ctx.lineWidth = active ? 5 : 3;
-      ctx.stroke();
+    for (const { light, trace } of this.beamTraces) {
+      const rgba = this.beamColour(light, active);
+      for (const path of trace.paths) {
+        if (path.length < 2) continue;
+        ctx.beginPath();
+        ctx.moveTo(path[0].x, path[0].y);
+        for (let i = 1; i < path.length; i++) ctx.lineTo(path[i].x, path[i].y);
+        ctx.strokeStyle = rgba.wide;
+        ctx.lineWidth = active ? 18 : 12;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.strokeStyle = rgba.core;
+        ctx.lineWidth = active ? 5 : 3;
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
 
+  private beamColour(light: LightProp, active: boolean): { wide: string; core: string } {
+    if (light.colour === 'magenta') {
+      return active ? { wide: 'rgba(255,70,215,0.18)', core: 'rgba(255,160,232,0.36)' } : { wide: 'rgba(255,110,220,0.075)', core: 'rgba(255,170,230,0.16)' };
+    }
+    if (light.colour === 'cyan') {
+      return active ? { wide: 'rgba(54,214,255,0.18)', core: 'rgba(150,235,255,0.36)' } : { wide: 'rgba(95,215,255,0.075)', core: 'rgba(170,235,255,0.16)' };
+    }
+    return active ? { wide: 'rgba(255,232,140,0.18)', core: 'rgba(255,250,205,0.34)' } : { wide: 'rgba(178,210,255,0.075)', core: 'rgba(205,225,255,0.16)' };
+  }
+
   private drawProps(time: number): void {
-    const light = this.light;
-    const mirror = this.mirror;
     const pulse = 1 + Math.sin(time / 180) * 0.08;
+    for (const [index, light] of this.lights.entries()) {
+      if (!light.placed) continue;
+      ctx.strokeStyle = '#77838f';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(light.pos.x, light.pos.y + 8);
+      ctx.lineTo(light.pos.x - 30, light.pos.y + 58);
+      ctx.moveTo(light.pos.x, light.pos.y + 8);
+      ctx.lineTo(light.pos.x + 30, light.pos.y + 58);
+      ctx.moveTo(light.pos.x, light.pos.y + 8);
+      ctx.lineTo(light.pos.x, light.pos.y + 62);
+      ctx.stroke();
 
-    ctx.strokeStyle = '#77838f';
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.moveTo(light.pos.x, light.pos.y + 8);
-    ctx.lineTo(light.pos.x - 30, light.pos.y + 58);
-    ctx.moveTo(light.pos.x, light.pos.y + 8);
-    ctx.lineTo(light.pos.x + 30, light.pos.y + 58);
-    ctx.moveTo(light.pos.x, light.pos.y + 8);
-    ctx.lineTo(light.pos.x, light.pos.y + 62);
-    ctx.stroke();
+      ctx.save();
+      ctx.translate(light.pos.x, light.pos.y);
+      ctx.rotate(light.angle);
+      ctx.fillStyle = this.beamOn ? this.colourForBits(bitForColour(light.colour)) : '#6f7887';
+      this.roundRect(-10, -20, 48, 40, 8, true);
+      ctx.fillStyle = this.beamOn ? '#fff2aa' : '#a8b0bd';
+      ctx.fillRect(28, -13, 14, 26);
+      ctx.restore();
 
-    ctx.save();
-    ctx.translate(light.pos.x, light.pos.y);
-    ctx.rotate(light.angle);
-    ctx.fillStyle = this.beamOn ? '#ffda64' : '#6f7887';
-    this.roundRect(-10, -20, 48, 40, 8, true);
-    ctx.fillStyle = this.beamOn ? '#fff2aa' : '#a8b0bd';
-    ctx.fillRect(28, -13, 14, 26);
-    ctx.restore();
+      const lightHandle = this.lightHandle(light);
+      ctx.fillStyle = this.selected?.type === 'light' && this.selected.index === index ? '#f7ca45' : '#aeb9cf';
+      ctx.beginPath();
+      ctx.arc(lightHandle.x, lightHandle.y, 13 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
 
-    const lightHandle = this.lightHandle();
-    ctx.fillStyle = this.selected === 'light' ? '#f7ca45' : '#aeb9cf';
-    ctx.beginPath();
-    ctx.arc(lightHandle.x, lightHandle.y, 13 * pulse, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#111827';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    const [a, b] = mirrorEnds(mirror);
+    if (!this.mirror.placed) return;
+    const [a, b] = mirrorEnds(this.mirror);
     ctx.lineCap = 'round';
     ctx.strokeStyle = '#29313e';
     ctx.lineWidth = 19;
@@ -620,7 +1193,7 @@ class AfterglowGame {
     ctx.stroke();
 
     const mirrorHandle = this.mirrorHandle();
-    ctx.fillStyle = this.selected === 'mirror' ? '#f7ca45' : '#aeb9cf';
+    ctx.fillStyle = this.selected?.type === 'mirror' ? '#f7ca45' : '#aeb9cf';
     ctx.beginPath();
     ctx.arc(mirrorHandle.x, mirrorHandle.y, 13 * pulse, 0, Math.PI * 2);
     ctx.fill();
@@ -630,7 +1203,7 @@ class AfterglowGame {
   }
 
   private drawBear(x: number, y: number, scale: number, time: number): void {
-    const bob = Math.sin(time / 230) * 2;
+    const bob = this.bearMoving ? Math.sin(time / 85) * 4 : Math.sin(time / 230) * 2;
     ctx.save();
     ctx.translate(x, y + bob);
     ctx.scale(scale * this.bearDir, scale);
@@ -667,7 +1240,7 @@ class AfterglowGame {
     ctx.restore();
   }
 
-  private drawHud(): void {
+  private drawHud(time: number): void {
     const score = this.score();
     ctx.fillStyle = 'rgba(6, 10, 18, 0.78)';
     ctx.fillRect(0, 0, WORLD_W, 76);
@@ -677,56 +1250,85 @@ class AfterglowGame {
     ctx.fillText(this.level.name.toUpperCase(), 28, 33);
     ctx.fillStyle = '#aeb9cf';
     ctx.font = '17px system-ui, sans-serif';
-    ctx.fillText('Place light + mirror, then develop the hidden crown', 28, 59);
+    const objective = this.level.theme === 'market' ? 'Find the kit props, shape the gelled beams and match the train' : 'Open the kit, place light + mirror, then develop the hidden crown';
+    ctx.fillText(objective, 28, 59);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = score.match >= this.level.winThreshold ? '#8dffb0' : '#edf2ff';
     ctx.font = '800 30px system-ui, sans-serif';
-    ctx.fillText(`${score.match.toFixed(1)}%`, 1088, 35);
+    ctx.fillText(`${score.match.toFixed(1)}%`, 1015, 35);
     ctx.fillStyle = '#8f9bb2';
     ctx.font = '16px system-ui, sans-serif';
-    ctx.fillText(`target ${this.level.winThreshold}%`, 1088, 59);
+    ctx.fillText(`target ${this.level.winThreshold}%`, 1015, 59);
 
-    this.drawButton(this.beamOn ? 'Beam on' : 'Develop', 1130, 14, 128, 44, () => this.toggleBeam(), true);
-    this.drawButton('Undo Z', 1270, 14, 96, 44, () => this.undo());
-    this.drawButton('Restart', 1378, 14, 100, 44, () => {
+    if (this.level.generator) this.drawFuelGauge(time, 1048, 15);
+    const buttonX = this.level.generator ? 1150 : 1130;
+    if (this.mode === 'setup') this.drawButton(this.beamOn ? 'Beam on' : 'Develop', buttonX, 14, 128, 44, () => this.toggleBeam(), true);
+    this.drawButton('Undo Z', buttonX + 140, 14, 96, 44, () => this.undo());
+    this.drawButton('Restart', buttonX + 248, 14, 100, 44, () => {
       this.saveSnapshot();
       this.resetLevel();
       this.screen = 'play';
     });
-    this.drawButton('Menu', 1490, 14, 82, 44, () => (this.paused = true));
+    this.drawButton('Menu', buttonX + 360, 14, 82, 44, () => (this.paused = true));
 
     ctx.fillStyle = '#75839a';
     ctx.font = '16px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Drag props • handles rotate • R rotate • M mirror • Space develop • Z undo • Esc pause', WORLD_W / 2, 874);
+    const help = this.mode === 'setup'
+      ? 'WASD/arrows move • drag props • R rotate • Space develop • Z undo • E interact • Esc pause'
+      : this.level.theme === 'market'
+        ? 'WASD/arrows move • E picks up props, uses the generator and opens shutter setup'
+        : 'WASD/arrows move • walk to the light kit • E interacts';
+    ctx.fillText(this.mode === 'walkout' ? 'The lit path leads on' : help, WORLD_W / 2, 874);
     if (this.toast) {
       ctx.fillStyle = 'rgba(11, 16, 27, 0.9)';
-      this.roundRect(570, 92, 460, 42, 20, true);
+      this.roundRect(500, 92, 600, 42, 20, true);
       ctx.fillStyle = '#dce8ff';
       ctx.font = '18px system-ui, sans-serif';
       ctx.fillText(this.toast, WORLD_W / 2, 120);
     }
   }
 
+  private drawFuelGauge(time: number, x: number, y: number): void {
+    if (!this.level.generator) return;
+    const width = 92;
+    const fraction = clamp(this.fuel / this.level.generator.duration, 0, 1);
+    ctx.fillStyle = '#151c2b';
+    this.roundRect(x, y, width, 42, 9, true);
+    ctx.strokeStyle = '#64718e';
+    ctx.lineWidth = 2;
+    this.roundRect(x, y, width, 42, 9, false);
+    ctx.fillStyle = fraction > 0 ? `rgba(255,218,100,${0.62 + Math.sin(time / 80) * 0.18})` : '#263147';
+    ctx.fillRect(x + 8, y + 21, (width - 16) * fraction, 10);
+    ctx.fillStyle = '#dce8ff';
+    ctx.font = '13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('generator', x + width / 2, y + 15);
+  }
+
   private drawPause(): void {
     ctx.fillStyle = 'rgba(3, 5, 9, 0.66)';
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
     ctx.fillStyle = 'rgba(13, 19, 31, 0.95)';
-    this.roundRect(575, 245, 450, 350, 24, true);
+    this.roundRect(575, 225, 450, 430, 24, true);
     ctx.strokeStyle = '#64718e';
     ctx.lineWidth = 3;
-    this.roundRect(575, 245, 450, 350, 24, false);
+    this.roundRect(575, 225, 450, 430, 24, false);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#edf2ff';
     ctx.font = '800 38px system-ui, sans-serif';
-    ctx.fillText('Paused', WORLD_W / 2, 320);
-    this.drawButton('Resume', 675, 365, 250, 54, () => (this.paused = false), true);
-    this.drawButton('Restart', 675, 438, 250, 54, () => {
+    ctx.fillText('Paused', WORLD_W / 2, 300);
+    this.drawButton('Resume', 675, 345, 250, 54, () => (this.paused = false), true);
+    this.drawButton('Restart', 675, 418, 250, 54, () => {
       this.resetLevel();
       this.screen = 'play';
     });
-    this.drawButton('Back to title', 675, 511, 250, 54, () => {
+    this.drawButton('Night map', 675, 491, 250, 54, () => {
+      this.resetLevel();
+      this.screen = 'map';
+    });
+    this.drawButton('Back to title', 675, 564, 250, 54, () => {
       this.resetLevel();
       this.screen = 'title';
     });
@@ -750,18 +1352,36 @@ class AfterglowGame {
   private drawPanel(title: string, lines: string[]): void {
     this.drawCityBackdrop();
     ctx.fillStyle = 'rgba(8, 12, 22, 0.88)';
-    this.roundRect(355, 105, 890, 610, 24, true);
+    this.roundRect(315, 90, 970, 640, 24, true);
     ctx.strokeStyle = '#64718e';
     ctx.lineWidth = 3;
-    this.roundRect(355, 105, 890, 610, 24, false);
+    this.roundRect(315, 90, 970, 640, 24, false);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f7ca45';
     ctx.font = '800 42px system-ui, sans-serif';
-    ctx.fillText(title, WORLD_W / 2, 180);
+    ctx.fillText(title, WORLD_W / 2, 165);
     ctx.textAlign = 'left';
     ctx.fillStyle = '#dbe3f2';
-    ctx.font = '22px system-ui, sans-serif';
-    lines.forEach((line, index) => ctx.fillText(line, 430, 255 + index * 58));
+    ctx.font = '20px system-ui, sans-serif';
+    lines.forEach((line, index) => this.drawWrappedText(line, 390, 235 + index * 68, 830, 25, 'left'));
+  }
+
+  private drawWrappedText(text: string, x: number, y: number, maxWidth: number, lineHeight: number, align: CanvasTextAlign): void {
+    const words = text.split(' ');
+    const lines: string[] = [];
+    let line = '';
+    for (const word of words) {
+      const next = line ? `${line} ${word}` : word;
+      if (ctx.measureText(next).width > maxWidth && line) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = next;
+      }
+    }
+    if (line) lines.push(line);
+    ctx.textAlign = align;
+    lines.forEach((item, index) => ctx.fillText(item, x, y + index * lineHeight));
   }
 
   private drawButton(label: string, x: number, y: number, w: number, h: number, action: () => void, accent = false): void {
@@ -795,12 +1415,19 @@ class AfterglowGame {
   public debugSnapshot() {
     return {
       screen: this.screen,
+      mode: this.mode,
+      level: this.level.id,
       score: this.score(),
       beamOn: this.beamOn,
       fps: this.fps,
       startTimestamp: this.startTimestamp,
-      light: this.light,
-      mirror: this.mirror
+      lights: this.lights,
+      mirror: this.mirror,
+      bear: { x: this.bearX, y: this.bearY },
+      inventory: [...this.inventory],
+      fuel: this.fuel,
+      propsUsed: this.placedPropCount(),
+      viewport: { scale: this.scale, offsetX: this.offsetX, offsetY: this.offsetY }
     };
   }
 }
