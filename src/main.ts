@@ -12,6 +12,7 @@ import {
 } from './game/geometry.ts';
 import type { BeamTrace } from './game/geometry.ts';
 import { applyZoneCompletions, tickGenerator, zoneProgresses } from './game/progression.ts';
+import { climbLadderY, withinLadderVerticalRange } from './game/traversal.ts';
 import type { GelColour, LevelData, LightProp, MirrorProp, Rect, Vec } from './game/types.ts';
 
 type Screen = 'title' | 'how' | 'credits' | 'map' | 'story' | 'play' | 'results';
@@ -278,7 +279,7 @@ class AfterglowGame {
     const rooftopRange = this.rooftopHorizontalRange();
     const nx = clamp(this.bearX + stepX, rooftopRange.min, rooftopRange.max);
     let ny = clamp(this.bearY + stepY, minY, 850);
-    if (ladder) ny = clamp(ny, ladder.y, ladder.y + ladder.h);
+    if (ladder) ny = climbLadderY(this.bearY, ny - this.bearY, ladder, dy);
 
     if (this.cart && this.rectsIntersect(this.bearBox(nx, ny), this.cart)) {
       this.cart.x = clamp(this.cart.x + stepX, 880, 1225);
@@ -307,8 +308,7 @@ class AfterglowGame {
       (ladder) =>
         this.bearX >= ladder.x - 28 &&
         this.bearX <= ladder.x + ladder.w + 28 &&
-        this.bearY >= ladder.y &&
-        this.bearY <= ladder.y + ladder.h
+        withinLadderVerticalRange(this.bearY, ladder)
     ) ?? null;
   }
 
@@ -527,7 +527,7 @@ class AfterglowGame {
     this.developed = new Uint8Array(this.level.grid.cols * this.level.grid.rows);
     this.undoStack = [];
     this.bearX = this.level.theme === 'market' ? 55 : 170;
-    this.bearY = this.level.theme === 'market' ? 790 : 792;
+    this.bearY = this.level.theme === 'courtyard' ? 792 : 790;
     this.bearDir = 1;
     this.bearMoving = false;
     this.mode = 'explore';

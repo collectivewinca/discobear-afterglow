@@ -298,7 +298,7 @@ export const level3Foundation: LevelData = {
       { x: 300, y: 450, w: 610, h: 12 }
     ],
     ladders: [
-      { x: 205, y: 620, w: 28, h: 172 },
+      { x: 205, y: 620, w: 28, h: 170 },
       { x: 385, y: 450, w: 28, h: 170 }
     ]
   },

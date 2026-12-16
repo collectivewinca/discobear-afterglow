@@ -15,6 +15,9 @@
 - Made Level 2 mirror-required for a winning route, lowered its win threshold to 63% for real headroom, and kept cyan coverage necessary in practice.
 - Added separate gel keys: `1` toggles gold, `2` toggles magenta and `3` toggles cyan.
 - Rendered the fixed 16:9 world at the displayed canvas size multiplied by `devicePixelRatio` for sharper large-screen output while preserving letterboxed pointer mapping.
+- Fixed gel undo checkpoints so activating a second colour does not erase the first colour's developed paint.
+- Aligned stencil clipping with the scored mural cells so shaped light does not create edge overspray.
+- Fixed rooftop ladder traversal with endpoint snapping and vertical tolerance, keeping sideways movement locked during climbs.
 - Fixed the production build so `dist/index.html` works when opened directly from disk as a single-file bundle and when served statically.
 - Fixed the title layout so Credits no longer overlaps Discobear, letterboxed the fixed 16:9 game world with correct input mapping, and kept all five target window sizes centred.
 - Extended geometry tests for colour-aware scoring, shutter-gap masks and Level 2 winnability.

@@ -10,6 +10,7 @@ import {
   traceBeam
 } from '../src/game/geometry.ts';
 import { applyZoneCompletions, tickGenerator, zoneProgresses } from '../src/game/progression.ts';
+import { climbLadderY, withinLadderVerticalRange } from '../src/game/traversal.ts';
 import type { GelColour, LevelData } from '../src/game/types.ts';
 
 type Level2RouteStep = [GelColour, number, number, number, number?, number?, number?];
@@ -308,5 +309,30 @@ describe('geometry and scoring', () => {
     const restarted = tickGenerator(level3.generator!.duration, 0.1, true);
     expect(restarted.fail).toBe(false);
     expect(restarted.fuel).toBeGreaterThan(0);
+  });
+
+  it('climbs both rooftop ladders exactly in both directions, including the y=621 case', () => {
+    const ladders = level3.fireEscape!.ladders;
+    const climb = (ladderIndex: number, startY: number, stepY: number, direction: number, targetY: number) => {
+      const ladder = ladders[ladderIndex];
+      let y = startY;
+      for (let step = 0; step < 100 && y !== targetY; step++) {
+        y = climbLadderY(y, stepY, ladder, direction);
+      }
+      expect(y).toBe(targetY);
+    };
+
+    for (const [index, ladder] of ladders.entries()) {
+      const bottomY = ladder.y + ladder.h;
+      expect(withinLadderVerticalRange(bottomY + 0.98, ladder)).toBe(true);
+      expect(withinLadderVerticalRange(ladder.y - 0.98, ladder)).toBe(true);
+      climb(index, bottomY + 0.98, -4.73, -1, ladder.y);
+      climb(index, ladder.y - 0.98, 4.73, 1, bottomY);
+    }
+
+    expect(ladders[1].y).toBe(450);
+    expect(ladders[1].y + ladders[1].h).toBe(620);
+    expect(withinLadderVerticalRange(621, ladders[1])).toBe(true);
+    climb(1, 621, -4.73, -1, 450);
   });
 });
