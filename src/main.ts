@@ -261,8 +261,9 @@ class AfterglowGame {
     const right = this.keys.has('arrowright') || this.keys.has('d');
     const up = this.keys.has('arrowup') || this.keys.has('w');
     const down = this.keys.has('arrowdown') || this.keys.has('s');
-    const dx = (right ? 1 : 0) - (left ? 1 : 0);
+    let dx = (right ? 1 : 0) - (left ? 1 : 0);
     let dy = (down ? 1 : 0) - (up ? 1 : 0);
+    if (this.level.theme === 'rooftop' && !this.onRooftopPlatform()) dx = 0;
     const ladder = this.level.theme === 'rooftop' && dy !== 0 ? this.nearRooftopLadder() : null;
     if (this.level.theme === 'rooftop' && dy !== 0 && !ladder) dy = 0;
     this.bearMoving = dx !== 0 || dy !== 0;
@@ -284,6 +285,11 @@ class AfterglowGame {
     }
     if (!this.collidesWithWorld(nx, this.bearY)) this.bearX = nx;
     if (!this.collidesWithWorld(this.bearX, ny)) this.bearY = ny;
+  }
+
+  private onRooftopPlatform(): boolean {
+    if (this.level.theme !== 'rooftop') return true;
+    return (this.level.fireEscape?.platforms ?? []).some((platform) => Math.abs(platform.y - this.bearY) <= 4);
   }
 
   private rooftopHorizontalRange(): { min: number; max: number } {
