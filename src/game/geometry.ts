@@ -1,4 +1,14 @@
-import type { LevelData, LightProp, MirrorProp, Rect, Score, Vec } from './types.ts';
+import type { GelColour, LevelData, LightProp, MirrorProp, Rect, Score, Vec } from './types.ts';
+
+export const colourBits: Record<GelColour, number> = {
+  gold: 1,
+  magenta: 2,
+  cyan: 4
+};
+
+export function bitForColour(colour: GelColour | undefined): number {
+  return colourBits[colour ?? 'gold'];
+}
 
 export interface Masks {
   target: Uint8Array;
@@ -59,8 +69,10 @@ export function createMasks(level: LevelData): Masks {
         y: level.wall.y + (row + 0.5) * cellH
       };
       const i = row * level.grid.cols + col;
-      if (level.crownZones.some((zone) => pointInPolygon(p, zone.points))) {
-        target[i] = 1;
+      if (level.wallSegments && !level.wallSegments.some((segment) => pointInRect(p, segment))) continue;
+      const containingZone = level.crownZones.find((zone) => pointInPolygon(p, zone.points));
+      if (containingZone) {
+        target[i] = bitForColour(containingZone.colour);
         targetTotal++;
       }
       if (hiddenPolygons.some((polygon) => pointInPolygon(p, polygon))) {
@@ -76,8 +88,9 @@ export function scoreDeveloped(developed: Uint8Array, masks: Masks): Score {
   let wrong = 0;
   for (let i = 0; i < developed.length; i++) {
     if (!developed[i]) continue;
-    if (masks.target[i]) correct++;
-    else if (masks.hidden[i]) wrong++;
+    if (masks.target[i]) {
+      if (developed[i] & masks.target[i]) correct++;
+    } else if (masks.hidden[i]) wrong++;
   }
   const match = Math.max(0, (correct / masks.targetTotal - (0.55 * wrong) / masks.targetTotal) * 100);
   return { correct, wrong, targetTotal: masks.targetTotal, match };

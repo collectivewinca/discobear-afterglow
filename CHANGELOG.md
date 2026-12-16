@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### 2026-12-16
+
+- Reframed Level 1 as `Soho: The First Lantern` with the Afterglow Circuit story card, courtyard lantern presentation, new win copy and updated results actions.
+- Added scene exploration: Discobear walks with WASD/arrow keys, opens the Level 1 kit on approach, interacts with props and stations using `E`, and follows the lit path after a win.
+- Added the playable Level 2 `Lower East Side: The Night Market` greybox with two shutter walls, magenta and cyan gelled lights, visible colour mixing, a stencil mask pickup, fixed awning shadows, a mirror, market-stall prop finding, pushable handcart and high shelf.
+- Added the soft generator timer for Level 2: lights consume fuel only while on, developed paint persists when power runs out, and the generator can be pull-started again.
+- Added a night map level select, pause-menu map access, title-to-Level 2 progression and real placed-prop counts on results screens.
+- Added Level 3 rooftop data groundwork; the rooftop is not playable yet.
+- Fixed the production build so `dist/index.html` works when opened directly from disk as a single-file bundle and when served statically.
+- Fixed the title layout so Credits no longer overlaps Discobear, letterboxed the fixed 16:9 game world with correct input mapping, and kept all five target window sizes centred.
+- Extended geometry tests for colour-aware scoring, shutter-gap masks and Level 2 winnability.
+- Fixed review issues so collected props survive undo, uncollected mirrors do not redirect beams, victory walkout controls stay locked, leaving the Soho kit does not immediately reopen it, and the Night Market requires some cyan coverage to win.
+
 ### 2026-12-14
 
 - Created the repository with the docs triad (README, CHANGELOG, AGENTS). Status: scaffolding.
