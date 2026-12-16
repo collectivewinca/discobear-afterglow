@@ -290,7 +290,7 @@ class AfterglowGame {
         this.showToast('Mirror selected — drag it or rotate with R');
       }
     }
-    if (key === 'r') this.rotateSelected(event.shiftKey ? -1 : 1, true);
+    if (key === 'r') this.rotateSelected(event.shiftKey ? -1 : 1, !event.repeat);
   }
 
   private interact(): void {
