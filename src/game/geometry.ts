@@ -13,6 +13,7 @@ export function bitForColour(colour: GelColour | undefined): number {
 export interface Masks {
   target: Uint8Array;
   hidden: Uint8Array;
+  zoneIndex: Int16Array;
   targetTotal: number;
   cellW: number;
   cellH: number;
@@ -57,6 +58,8 @@ export function createMasks(level: LevelData): Masks {
   const count = level.grid.cols * level.grid.rows;
   const target = new Uint8Array(count);
   const hidden = new Uint8Array(count);
+  const zoneIndex = new Int16Array(count);
+  zoneIndex.fill(-1);
   const cellW = level.wall.w / level.grid.cols;
   const cellH = level.wall.h / level.grid.rows;
   const hiddenPolygons = level.crownZones.map((zone) => dilatePolygon(zone.points, level.hiddenDilation));
@@ -70,9 +73,10 @@ export function createMasks(level: LevelData): Masks {
       };
       const i = row * level.grid.cols + col;
       if (level.wallSegments && !level.wallSegments.some((segment) => pointInRect(p, segment))) continue;
-      const containingZone = level.crownZones.find((zone) => pointInPolygon(p, zone.points));
-      if (containingZone) {
-        target[i] = bitForColour(containingZone.colour);
+      const containingZoneIndex = level.crownZones.findIndex((zone) => pointInPolygon(p, zone.points));
+      if (containingZoneIndex >= 0) {
+        target[i] = bitForColour(level.crownZones[containingZoneIndex].colour);
+        zoneIndex[i] = containingZoneIndex;
         targetTotal++;
       }
       if (hiddenPolygons.some((polygon) => pointInPolygon(p, polygon))) {
@@ -80,7 +84,7 @@ export function createMasks(level: LevelData): Masks {
       }
     }
   }
-  return { target, hidden, targetTotal, cellW, cellH };
+  return { target, hidden, zoneIndex, targetTotal, cellW, cellH };
 }
 
 export function scoreDeveloped(developed: Uint8Array, masks: Masks): Score {
@@ -149,7 +153,14 @@ function rayRectIntersection(origin: Vec, direction: Vec, rect: Rect): number | 
   return tMin > 0 ? tMin : null;
 }
 
-export function traceBeam(level: LevelData, masks: Masks, light: LightProp, mirror: MirrorProp, rays = 43): BeamTrace {
+export function traceBeam(
+  level: LevelData,
+  masks: Masks,
+  light: LightProp,
+  mirror: MirrorProp,
+  rays = 43,
+  stencilOpenings?: Vec[][]
+): BeamTrace {
   const paths: Vec[][] = [];
   const cells = new Set<number>();
   const step = Math.min(masks.cellW, masks.cellH) * 0.72;
@@ -179,7 +190,9 @@ export function traceBeam(level: LevelData, masks: Masks, light: LightProp, mirr
         const col = Math.floor(((p.x - level.wall.x) / level.wall.w) * level.grid.cols);
         const row = Math.floor(((p.y - level.wall.y) / level.wall.h) * level.grid.rows);
         if (col >= 0 && col < level.grid.cols && row >= 0 && row < level.grid.rows) {
-          cells.add(row * level.grid.cols + col);
+          if (!stencilOpenings || stencilOpenings.some((opening) => pointInPolygon(p, opening))) {
+            cells.add(row * level.grid.cols + col);
+          }
         }
       }
 

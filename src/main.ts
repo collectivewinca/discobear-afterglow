@@ -11,7 +11,8 @@ import {
   traceBeam
 } from './game/geometry.ts';
 import type { BeamTrace } from './game/geometry.ts';
-import type { LevelData, LightProp, MirrorProp, Rect, Vec } from './game/types.ts';
+import { applyZoneCompletions, tickGenerator, zoneProgresses } from './game/progression.ts';
+import type { GelColour, LevelData, LightProp, MirrorProp, Rect, Vec } from './game/types.ts';
 
 type Screen = 'title' | 'how' | 'credits' | 'map' | 'story' | 'play' | 'results';
 type PlayMode = 'explore' | 'setup' | 'walkout';
@@ -34,6 +35,8 @@ interface Snapshot {
   bearX: number;
   bearY: number;
   fuel: number;
+  activeGels: GelColour[];
+  completedZones: string[];
 }
 
 interface Selection {
@@ -95,6 +98,8 @@ class AfterglowGame {
   private completedLevels = new Set<number>();
   private cart: Rect | null = null;
   private fuel = 0;
+  private activeGels = new Set<GelColour>();
+  private completedZones = new Set<string>();
   private kitAutoOpenBlocked = false;
 
   constructor() {
@@ -114,11 +119,12 @@ class AfterglowGame {
   }
 
   private resize(): void {
-    canvas.width = 1280;
-    canvas.height = 720;
     const cssScale = Math.min(window.innerWidth / WORLD_W, window.innerHeight / WORLD_H);
     const cssWidth = Math.max(1, Math.floor(WORLD_W * cssScale));
     const cssHeight = Math.max(1, Math.floor(WORLD_H * cssScale));
+    const pixelRatio = Math.max(1, window.devicePixelRatio || 1);
+    canvas.width = Math.max(1, Math.round(cssWidth * pixelRatio));
+    canvas.height = Math.max(1, Math.round(cssHeight * pixelRatio));
     canvas.style.width = `${cssWidth}px`;
     canvas.style.height = `${cssHeight}px`;
     canvas.style.left = `${Math.floor((window.innerWidth - cssWidth) / 2)}px`;
@@ -171,9 +177,11 @@ class AfterglowGame {
     }
 
     if (this.beamOn && this.level.generator && this.fuel > 0) {
-      this.fuel = Math.max(0, this.fuel - dt);
+      const tick = tickGenerator(this.fuel, dt, this.beamOn);
+      this.fuel = tick.fuel;
+      this.beamOn = tick.beamOn;
       if (this.fuel === 0) {
-        this.beamOn = false;
+        this.activeGels.clear();
         this.showToast('The generator is dark — pull-start it again');
       }
     }
@@ -183,17 +191,21 @@ class AfterglowGame {
       const traceMirror = this.mirror.placed
         ? this.mirror
         : { ...this.mirror, pos: { x: -1000, y: -1000 } };
+      const stencilOpenings = this.level.stencilMask && this.inventory.has(this.level.stencilMask.id)
+        ? this.level.stencilMask.openings
+        : undefined;
       this.beamTraces = activeLights.map((light) => ({
         light,
-        trace: traceBeam(this.level, this.masks, light, traceMirror)
+        trace: traceBeam(this.level, this.masks, light, traceMirror, 43, stencilOpenings)
       }));
       this.beamDirty = false;
     }
     if (time > this.toastUntil) this.toast = '';
-    if (!this.beamOn || !this.lightsPowered() || !this.canDevelop()) return;
+    if (!this.beamOn || !this.lightsPowered()) return;
 
     let changed = false;
     for (const { light, trace } of this.beamTraces) {
+      if (!this.activeGels.has(light.colour ?? 'gold')) continue;
       const bit = bitForColour(light.colour);
       for (const cell of trace.cells) {
         if (!this.masks.hidden[cell]) continue;
@@ -206,16 +218,42 @@ class AfterglowGame {
     }
     if (changed) {
       const score = this.score();
-      if (score.match >= this.level.winThreshold) {
-        this.finalMatch = score.match;
-        this.beamOn = false;
-        this.completedLevels.add(this.levelIndex);
-        this.mode = 'walkout';
-        this.selected = null;
-        this.dragMode = null;
-        this.showToast('The light path switches on');
-      }
+      if (this.level.theme === 'rooftop') this.updateZoneCompletion();
+      else if (score.match >= this.level.winThreshold) this.completeLevel(score.match);
     }
+  }
+
+  private updateZoneCompletion(): void {
+    if (!this.level.generator) return;
+    const result = applyZoneCompletions(
+      zoneProgresses(this.developed, this.masks, this.level),
+      this.completedZones,
+      this.fuel,
+      this.level.generator.duration,
+      this.level.generator.topUp ?? this.level.generator.duration * 0.4,
+      this.level.zoneWinThreshold ?? this.level.winThreshold
+    );
+    this.completedZones = result.completedZoneIds;
+    this.fuel = result.fuel;
+    if (result.newlyCompletedZoneIds.length > 0 && !result.allComplete) {
+      this.showToast('Relay powered — generator fuel topped up');
+    }
+    if (result.allComplete) {
+      const progresses = zoneProgresses(this.developed, this.masks, this.level);
+      const average = progresses.reduce((sum, progress) => sum + progress.match, 0) / progresses.length;
+      this.completeLevel(average);
+    }
+  }
+
+  private completeLevel(match: number): void {
+    this.finalMatch = match;
+    this.beamOn = false;
+    this.activeGels.clear();
+    this.completedLevels.add(this.levelIndex);
+    this.mode = 'walkout';
+    this.selected = null;
+    this.dragMode = null;
+    this.showToast(this.level.theme === 'rooftop' ? 'Sunrise opens the circuit' : 'The light path switches on');
   }
 
   private updateBearMovement(dt: number): void {
@@ -224,7 +262,9 @@ class AfterglowGame {
     const up = this.keys.has('arrowup') || this.keys.has('w');
     const down = this.keys.has('arrowdown') || this.keys.has('s');
     const dx = (right ? 1 : 0) - (left ? 1 : 0);
-    const dy = (down ? 1 : 0) - (up ? 1 : 0);
+    let dy = (down ? 1 : 0) - (up ? 1 : 0);
+    const ladder = this.level.theme === 'rooftop' && dy !== 0 ? this.nearRooftopLadder() : null;
+    if (this.level.theme === 'rooftop' && dy !== 0 && !ladder) dy = 0;
     this.bearMoving = dx !== 0 || dy !== 0;
     if (!this.bearMoving) return;
     const length = Math.hypot(dx, dy) || 1;
@@ -232,9 +272,11 @@ class AfterglowGame {
     const stepX = (dx / length) * speed * dt;
     const stepY = (dy / length) * speed * dt;
     if (dx !== 0) this.bearDir = dx > 0 ? 1 : -1;
-    const minY = this.level.theme === 'courtyard' ? 742 : 505;
-    const nx = clamp(this.bearX + stepX, 55, 1535);
-    const ny = clamp(this.bearY + stepY, minY, 850);
+    const minY = this.level.theme === 'courtyard' ? 742 : this.level.theme === 'rooftop' ? 450 : 505;
+    const rooftopRange = this.rooftopHorizontalRange();
+    const nx = clamp(this.bearX + stepX, rooftopRange.min, rooftopRange.max);
+    let ny = clamp(this.bearY + stepY, minY, 850);
+    if (ladder) ny = clamp(ny, ladder.y, ladder.y + ladder.h);
 
     if (this.cart && this.rectsIntersect(this.bearBox(nx, ny), this.cart)) {
       this.cart.x = clamp(this.cart.x + stepX, 880, 1225);
@@ -242,6 +284,25 @@ class AfterglowGame {
     }
     if (!this.collidesWithWorld(nx, this.bearY)) this.bearX = nx;
     if (!this.collidesWithWorld(this.bearX, ny)) this.bearY = ny;
+  }
+
+  private rooftopHorizontalRange(): { min: number; max: number } {
+    const platforms = this.level.fireEscape?.platforms ?? [];
+    if (this.level.theme !== 'rooftop' || platforms.length === 0) return { min: 55, max: 1535 };
+    const nearest = platforms.reduce((best, platform) =>
+      Math.abs(platform.y - this.bearY) < Math.abs(best.y - this.bearY) ? platform : best
+    );
+    return { min: nearest.x + 12, max: nearest.x + nearest.w - 12 };
+  }
+
+  private nearRooftopLadder(): Rect | null {
+    return (this.level.fireEscape?.ladders ?? []).find(
+      (ladder) =>
+        this.bearX >= ladder.x - 28 &&
+        this.bearX <= ladder.x + ladder.w + 28 &&
+        this.bearY >= ladder.y &&
+        this.bearY <= ladder.y + ladder.h
+    ) ?? null;
   }
 
   private bearBox(x: number, y: number): Rect {
@@ -294,6 +355,9 @@ class AfterglowGame {
     }
     if (this.mode !== 'setup') return;
     if (key === ' ') this.toggleBeam();
+    if (key === '1') this.toggleGel('gold');
+    if (key === '2') this.toggleGel('magenta');
+    if (key === '3') this.toggleGel('cyan');
     if (key === 'z') this.undo();
     if (key === 'm') {
       if (this.mirror.placed) {
@@ -306,12 +370,6 @@ class AfterglowGame {
 
   private interact(): void {
     const bear = { x: this.bearX, y: this.bearY };
-    if (this.level.generator && dist(bear, this.level.generator.pos) < 92) {
-      this.fuel = this.level.generator.duration;
-      this.showToast('Generator running — the bulb shows remaining fuel');
-      return;
-    }
-
     for (const spot of this.level.propSpots ?? []) {
       if (this.inventory.has(spot.id) || dist(bear, spot.pos) > 82) continue;
       if (spot.high && !this.highShelfReachable()) {
@@ -329,6 +387,12 @@ class AfterglowGame {
       return;
     }
 
+    if (this.level.generator && dist(bear, this.level.generator.pos) < 92) {
+      this.fuel = this.level.generator.duration;
+      this.showToast('Generator running — the bulb shows remaining fuel');
+      return;
+    }
+
     if (this.level.kitPosition && dist(bear, this.level.kitPosition) < 120) {
       const leavingSetup = this.mode === 'setup';
       this.mode = leavingSetup ? 'explore' : 'setup';
@@ -336,7 +400,13 @@ class AfterglowGame {
       this.showToast(this.mode === 'setup' ? 'Light setup mode' : 'Exploring — E near the shutters returns to setup');
       return;
     }
-    this.showToast(this.level.theme === 'market' ? 'Search the stalls for light-kit props' : 'Walk to the light kit');
+    this.showToast(
+      this.level.theme === 'market'
+        ? 'Search the stalls for light-kit props'
+        : this.level.theme === 'rooftop'
+          ? 'Climb the fire-escape ladders to reach the light-kit props'
+          : 'Walk to the light kit'
+    );
   }
 
   private highShelfReachable(): boolean {
@@ -455,6 +525,8 @@ class AfterglowGame {
     this.bearMoving = false;
     this.mode = 'explore';
     this.beamOn = false;
+    this.activeGels.clear();
+    this.completedZones.clear();
     this.paused = false;
     this.finalMatch = 0;
     this.toast = '';
@@ -475,22 +547,47 @@ class AfterglowGame {
     return !this.level.generator || this.fuel > 0;
   }
 
-  private canDevelop(): boolean {
-    return this.level.id !== 'les-night-market' || this.inventory.has('train-stencil-mask');
-  }
-
   private toggleBeam(): void {
     if (!this.lightsPowered()) {
       this.showToast('Pull-start the generator before switching on the work lights');
       return;
     }
-    if (!this.canDevelop()) {
-      this.showToast('Find the train stencil mask before developing these shutters');
+    if (this.activeGels.size === 0) {
+      const colours = new Set<GelColour>();
+      for (const light of this.lights) if (light.placed) colours.add(light.colour ?? 'gold');
+      if (colours.size === 0) {
+        this.showToast('Find a work light before developing');
+        return;
+      }
+      this.saveSnapshot();
+      this.activeGels = colours;
+      this.beamOn = true;
+    } else {
+      this.activeGels.clear();
+      this.beamOn = false;
+    }
+    this.showToast(this.beamOn ? 'Light developing paint — 1/2/3 choose gels' : 'Light paused — aim the next beam');
+  }
+
+  private toggleGel(colour: GelColour): void {
+    if (!this.lightsPowered()) {
+      this.showToast('Pull-start the generator before switching on the work lights');
       return;
     }
-    if (!this.beamOn) this.saveSnapshot();
-    this.beamOn = !this.beamOn;
-    this.showToast(this.beamOn ? 'Light developing paint' : 'Light paused — aim the next beam');
+    const index = this.lights.findIndex((light) => light.placed && (light.colour ?? 'gold') === colour);
+    if (index < 0) {
+      this.showToast(`No placed ${colour} gel light yet`);
+      return;
+    }
+    if (!this.activeGels.has(colour)) {
+      if (this.activeGels.size === 0) this.saveSnapshot();
+      this.activeGels.add(colour);
+      this.selected = { type: 'light', index };
+    } else {
+      this.activeGels.delete(colour);
+    }
+    this.beamOn = this.activeGels.size > 0;
+    this.showToast(`${colour[0].toUpperCase()}${colour.slice(1)} gel ${this.activeGels.has(colour) ? 'on' : 'off'}`);
   }
 
   private rotateSelected(direction: number, saveUndo = true): void {
@@ -512,7 +609,9 @@ class AfterglowGame {
       developed: new Uint8Array(this.developed),
       bearX: this.bearX,
       bearY: this.bearY,
-      fuel: this.fuel
+      fuel: this.fuel,
+      activeGels: [...this.activeGels],
+      completedZones: [...this.completedZones]
     });
     if (this.undoStack.length > 60) this.undoStack.shift();
   }
@@ -529,8 +628,10 @@ class AfterglowGame {
     this.bearX = snapshot.bearX;
     this.bearY = snapshot.bearY;
     this.fuel = snapshot.fuel;
+    this.activeGels = new Set(snapshot.activeGels);
+    this.completedZones = new Set(snapshot.completedZones);
     this.restoreCollectedProps();
-    this.beamOn = false;
+    this.beamOn = this.activeGels.size > 0 && this.lightsPowered();
     this.beamDirty = true;
     this.repaintMural();
     this.showToast('Undone');
@@ -658,9 +759,11 @@ class AfterglowGame {
       'Move Discobear with the arrow keys or WASD. Press E to use kits, props and the generator.',
       'Walk up to a light kit or shutter station to enter light-setup mode.',
       'Drag a work light or mirror. Drag a round handle, or press R, to turn it.',
-      'Press Space to develop the hidden paint. Match the chalk stencil. Z undoes.',
+      'Press Space to switch every placed beam. Press 1 for gold, 2 for magenta or 3 for cyan to fire one gel.',
+      'The stencil mask clips light into its open shapes; colour choice decides which paint develops.',
       'In the market, find the gelled lights, mirror and stencil mask in the stalls.',
-      'Push the handcart under the high shelf, then pull-start the generator for light.',
+      'On the rooftop, climb fire-escape ladders, collect the gels and power all three relays.',
+      'Pull-start the generator for light. Finished rooftop relays top up fuel; darkness is never a fail state.',
       'Esc pauses. Lights, mirrors, colour gels, masks and shadows shape each mural.'
     ]);
     this.drawButton('Back', 690, 744, 220, 54, () => (this.screen = 'title'));
@@ -694,7 +797,7 @@ class AfterglowGame {
     const stations = [
       { x: 365, y: 470, label: 'Soho', level: 0 },
       { x: 800, y: 500, label: 'Lower East Side', level: 1 },
-      { x: 1215, y: 405, label: 'Bushwick — next session', level: -1 }
+      { x: 1215, y: 405, label: 'Bushwick', level: 2 }
     ];
     for (const station of stations) {
       const lit = station.level >= 0 && this.completedLevels.has(station.level);
@@ -734,7 +837,8 @@ class AfterglowGame {
   }
 
   private drawResults(): void {
-    this.drawCityBackdrop();
+    if (this.level.theme === 'rooftop') this.drawSunriseBackdrop();
+    else this.drawCityBackdrop();
     ctx.fillStyle = 'rgba(7, 11, 19, 0.9)';
     this.roundRect(455, 125, 690, 620, 26, true);
     ctx.strokeStyle = '#f7ca45';
@@ -743,7 +847,7 @@ class AfterglowGame {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f7ca45';
     ctx.font = '900 45px system-ui, sans-serif';
-    ctx.fillText('STATION LIT', WORLD_W / 2, 205);
+    ctx.fillText(this.level.theme === 'rooftop' ? 'SUNRISE' : 'STATION LIT', WORLD_W / 2, 205);
     ctx.fillStyle = '#edf2ff';
     ctx.font = '700 68px system-ui, sans-serif';
     ctx.fillText(`${this.finalMatch.toFixed(1)}%`, WORLD_W / 2, 292);
@@ -771,7 +875,9 @@ class AfterglowGame {
   private placedPropCount(): number {
     let count = this.lights.filter((light) => light.placed).length;
     if (this.mirror.placed) count++;
-    if (this.inventory.has('train-stencil-mask')) count++;
+    for (const spot of this.level.propSpots ?? []) {
+      if (spot.kind === 'mask' && this.inventory.has(spot.id)) count++;
+    }
     return count;
   }
 
@@ -794,6 +900,47 @@ class AfterglowGame {
   private drawScene(time: number): void {
     ctx.fillStyle = this.level.theme === 'market' ? '#0b1020' : '#111827';
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    if (this.level.theme === 'rooftop') {
+      const sunrise = this.mode === 'walkout' || this.completedLevels.has(this.levelIndex);
+      const sky = ctx.createLinearGradient(0, 0, 0, WORLD_H);
+      if (sunrise) {
+        sky.addColorStop(0, '#25345d');
+        sky.addColorStop(0.52, '#a34f63');
+        sky.addColorStop(1, '#f2a65a');
+      } else {
+        sky.addColorStop(0, '#070b18');
+        sky.addColorStop(0.62, '#111827');
+        sky.addColorStop(1, '#171e2d');
+      }
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+      if (sunrise) {
+        const glow = ctx.createRadialGradient(1240, 610, 10, 1240, 610, 260);
+        glow.addColorStop(0, 'rgba(255,222,128,0.85)');
+        glow.addColorStop(1, 'rgba(255,160,80,0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(1240, 610, 260, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffd977';
+        ctx.beginPath();
+        ctx.arc(1240, 610, 62, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = sunrise ? '#20202d' : '#0c1220';
+      for (let i = 0; i < 12; i++) {
+        const x = i * 145 + (i % 2) * 28;
+        const h = 85 + ((i * 53) % 110);
+        ctx.fillRect(x, 690 - h, 110, h);
+      }
+      ctx.fillStyle = '#171e2d';
+      ctx.fillRect(0, 690, WORLD_W, 210);
+      ctx.fillStyle = '#202939';
+      for (let x = 0; x < WORLD_W; x += 92) ctx.fillRect(x, 690, 3, 210);
+      ctx.fillStyle = '#0b0f18';
+      ctx.fillRect(0, 690, WORLD_W, 10);
+      return;
+    }
     if (this.level.theme === 'market') {
       ctx.fillStyle = '#141b2c';
       ctx.fillRect(0, 690, WORLD_W, 210);
@@ -927,7 +1074,8 @@ class AfterglowGame {
     ctx.fillStyle = 'rgba(232,238,244,0.28)';
     ctx.font = '18px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(this.level.theme === 'market' ? 'chalk train stencil' : 'chalk crown stencil', wall.x + wall.w / 2, wall.y + wall.h - 18);
+    const stencilLabel = this.level.theme === 'market' ? 'chalk train stencil' : this.level.theme === 'rooftop' ? 'chalk relay stencil' : 'chalk crown stencil';
+    ctx.fillText(stencilLabel, wall.x + wall.w / 2, wall.y + wall.h - 18);
     ctx.restore();
   }
 
@@ -949,6 +1097,7 @@ class AfterglowGame {
 
   private drawLevelObjects(time: number): void {
     if (this.level.theme === 'market') this.drawMarketObjects(time);
+    if (this.level.theme === 'rooftop') this.drawRooftopObjects(time);
     if (this.level.theme === 'courtyard' && this.mode === 'explore') this.drawKitCrate();
     if (this.mode === 'walkout') this.drawLitPath(time);
   }
@@ -996,10 +1145,7 @@ class AfterglowGame {
       ctx.strokeRect(stall.x, stall.y, stall.w, stall.h);
     }
 
-    for (const spot of this.level.propSpots ?? []) {
-      if (this.inventory.has(spot.id)) continue;
-      this.drawPickup(spot.pos, spot.kind, spot.label, spot.high ? '#f7ca45' : '#dce8ff');
-    }
+    this.drawPropSpots();
 
     if (this.level.highShelf) {
       const shelf = this.level.highShelf;
@@ -1038,11 +1184,116 @@ class AfterglowGame {
     if ((this.mode === 'walkout' || this.completedLevels.has(this.levelIndex)) && this.level.theme === 'market') this.drawStringLights(time);
   }
 
+  private drawPropSpots(): void {
+    for (const spot of this.level.propSpots ?? []) {
+      if (this.inventory.has(spot.id)) continue;
+      this.drawPickup(spot.pos, spot.kind, spot.label, spot.high ? '#f7ca45' : '#dce8ff');
+    }
+  }
+
+  private drawRooftopObjects(time: number): void {
+    const fireEscape = this.level.fireEscape;
+    if (fireEscape) {
+      ctx.strokeStyle = '#556178';
+      ctx.lineWidth = 5;
+      for (const platform of fireEscape.platforms) {
+        ctx.fillStyle = '#1c2434';
+        ctx.fillRect(platform.x, platform.y - 10, platform.w, platform.h);
+        ctx.strokeRect(platform.x, platform.y - 10, platform.w, platform.h);
+        ctx.strokeStyle = 'rgba(154,165,184,0.55)';
+        ctx.lineWidth = 2;
+        for (let x = platform.x + 18; x < platform.x + platform.w; x += 38) {
+          ctx.beginPath();
+          ctx.moveTo(x, platform.y - 10);
+          ctx.lineTo(x - 12, platform.y + platform.h - 10);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#556178';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(platform.x, platform.y - 58);
+        ctx.lineTo(platform.x + platform.w, platform.y - 58);
+        ctx.stroke();
+        for (let x = platform.x; x <= platform.x + platform.w; x += 70) {
+          ctx.beginPath();
+          ctx.moveTo(x, platform.y - 58);
+          ctx.lineTo(x, platform.y - 8);
+          ctx.stroke();
+        }
+      }
+      for (const ladder of fireEscape.ladders) {
+        ctx.strokeStyle = '#7b879e';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(ladder.x, ladder.y);
+        ctx.lineTo(ladder.x, ladder.y + ladder.h);
+        ctx.moveTo(ladder.x + ladder.w, ladder.y);
+        ctx.lineTo(ladder.x + ladder.w, ladder.y + ladder.h);
+        ctx.stroke();
+        ctx.lineWidth = 3;
+        for (let y = ladder.y + 12; y < ladder.y + ladder.h; y += 24) {
+          ctx.beginPath();
+          ctx.moveTo(ladder.x, y);
+          ctx.lineTo(ladder.x + ladder.w, y);
+          ctx.stroke();
+        }
+      }
+    }
+
+    ctx.fillStyle = '#242b38';
+    ctx.beginPath();
+    ctx.ellipse(790, 122, 122, 42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(668, 84, 244, 48);
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(684, 130, 18, 76);
+    ctx.fillRect(878, 130, 18, 76);
+    ctx.fillStyle = '#75839a';
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('water tower', 790, 112);
+
+    this.drawRelays(time);
+    this.drawPropSpots();
+    if (this.mode === 'explore') this.drawKitCrate();
+    if (this.level.generator) this.drawGenerator(time, this.level.generator.pos);
+  }
+
+  private drawRelays(time: number): void {
+    for (const relay of this.level.relays ?? []) {
+      const powered = this.completedZones.has(relay.zoneId);
+      const colour = this.colourForBits(bitForColour(relay.colour));
+      ctx.strokeStyle = powered ? colour : 'rgba(151,164,190,0.58)';
+      ctx.lineWidth = powered ? 5 : 3;
+      ctx.beginPath();
+      ctx.arc(relay.pos.x, relay.pos.y, powered ? 24 + Math.sin(time / 160) * 2 : 21, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = powered ? colour : '#273147';
+      ctx.beginPath();
+      ctx.arc(relay.pos.x, relay.pos.y, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = powered ? colour : 'rgba(151,164,190,0.32)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(relay.pos.x - 30, relay.pos.y + 30);
+      ctx.lineTo(relay.pos.x + 30, relay.pos.y + 30);
+      ctx.moveTo(relay.pos.x, relay.pos.y + 21);
+      ctx.lineTo(relay.pos.x, relay.pos.y + 30);
+      ctx.stroke();
+      if (powered) {
+        ctx.fillStyle = colour;
+        ctx.font = '14px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('relay on', relay.pos.x, relay.pos.y + 52);
+      }
+    }
+  }
+
   private drawPickup(pos: Vec, kind: string, label: string, colour: string): void {
     ctx.save();
     ctx.translate(pos.x, pos.y);
     if (kind === 'light') {
-      ctx.fillStyle = label.includes('cyan') ? '#45d8f5' : '#f35fd0';
+      ctx.fillStyle = label.includes('cyan') ? '#45d8f5' : label.includes('gold') ? '#f7ca45' : '#f35fd0';
       this.roundRect(-15, -28, 34, 30, 7, true);
       ctx.strokeStyle = '#dce8ff';
       ctx.lineWidth = 3;
@@ -1129,12 +1380,14 @@ class AfterglowGame {
   }
 
   private drawBeam(): void {
-    const active = this.beamOn && this.lightsPowered();
+    const anyActive = this.beamOn && this.lightsPowered();
     const preview = this.mode === 'setup' && (this.selected !== null || this.dragMode !== null);
-    if (!active && !preview) return;
+    if (!anyActive && !preview) return;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const { light, trace } of this.beamTraces) {
+      const active = anyActive && this.activeGels.has(light.colour ?? 'gold');
+      if (!active && !preview) continue;
       const rgba = this.beamColour(light, active);
       for (const path of trace.paths) {
         if (path.length < 2) continue;
@@ -1181,9 +1434,10 @@ class AfterglowGame {
       ctx.save();
       ctx.translate(light.pos.x, light.pos.y);
       ctx.rotate(light.angle);
-      ctx.fillStyle = this.beamOn ? this.colourForBits(bitForColour(light.colour)) : '#6f7887';
+      const gelActive = this.beamOn && this.activeGels.has(light.colour ?? 'gold');
+      ctx.fillStyle = gelActive ? this.colourForBits(bitForColour(light.colour)) : '#6f7887';
       this.roundRect(-10, -20, 48, 40, 8, true);
-      ctx.fillStyle = this.beamOn ? '#fff2aa' : '#a8b0bd';
+      ctx.fillStyle = gelActive ? '#fff2aa' : '#a8b0bd';
       ctx.fillRect(28, -13, 14, 26);
       ctx.restore();
 
@@ -1195,6 +1449,12 @@ class AfterglowGame {
       ctx.strokeStyle = '#111827';
       ctx.lineWidth = 3;
       ctx.stroke();
+
+      const gelKey = (light.colour ?? 'gold') === 'gold' ? '1' : (light.colour ?? 'gold') === 'magenta' ? '2' : '3';
+      ctx.fillStyle = gelActive ? '#fff2aa' : '#dce8ff';
+      ctx.font = '700 15px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(gelKey, light.pos.x + 14, light.pos.y + 5);
     }
 
     if (!this.mirror.placed) return;
@@ -1277,16 +1537,24 @@ class AfterglowGame {
     ctx.fillText(this.level.name.toUpperCase(), 28, 33);
     ctx.fillStyle = '#aeb9cf';
     ctx.font = '17px system-ui, sans-serif';
-    const objective = this.level.theme === 'market' ? 'Find the kit props, shape the gelled beams and match the train' : 'Open the kit, place light + mirror, then develop the hidden crown';
+    const objective = this.level.theme === 'market'
+      ? 'Find the kit props, shape the gelled beams and match the train'
+      : this.level.theme === 'rooftop'
+        ? 'Climb the fire escape, collect the gels and power all three relays'
+        : 'Open the kit, place light + mirror, then develop the hidden crown';
     ctx.fillText(objective, 28, 59);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = score.match >= this.level.winThreshold ? '#8dffb0' : '#edf2ff';
+    const displayMatch = this.level.theme === 'rooftop'
+      ? zoneProgresses(this.developed, this.masks, this.level).reduce((sum, progress) => sum + progress.match, 0) / this.level.crownZones.length
+      : score.match;
+    const target = this.level.zoneWinThreshold ?? this.level.winThreshold;
+    ctx.fillStyle = displayMatch >= target ? '#8dffb0' : '#edf2ff';
     ctx.font = '800 30px system-ui, sans-serif';
-    ctx.fillText(`${score.match.toFixed(1)}%`, 1015, 35);
+    ctx.fillText(`${displayMatch.toFixed(1)}%`, 1015, 35);
     ctx.fillStyle = '#8f9bb2';
     ctx.font = '16px system-ui, sans-serif';
-    ctx.fillText(`target ${this.level.winThreshold}%`, 1015, 59);
+    ctx.fillText(this.level.theme === 'rooftop' ? `relays ${this.completedZones.size}/${this.level.crownZones.length}` : `target ${target}%`, 1015, 59);
 
     if (this.level.generator) this.drawFuelGauge(time, 1048, 15);
     const buttonX = this.level.generator ? 1150 : 1130;
@@ -1303,10 +1571,12 @@ class AfterglowGame {
     ctx.font = '16px system-ui, sans-serif';
     ctx.textAlign = 'center';
     const help = this.mode === 'setup'
-      ? 'WASD/arrows move • drag props • R rotate • Space develop • Z undo • E interact • Esc pause'
+      ? 'WASD/arrows move • drag props • R rotate • Space all beams • 1 gold • 2 magenta • 3 cyan • Z undo'
       : this.level.theme === 'market'
         ? 'WASD/arrows move • E picks up props, uses the generator and opens shutter setup'
-        : 'WASD/arrows move • walk to the light kit • E interacts';
+        : this.level.theme === 'rooftop'
+          ? 'WASD/arrows move • climb at ladders • E collects props, uses the generator and opens the kit'
+          : 'WASD/arrows move • walk to the light kit • E interacts';
     ctx.fillText(this.mode === 'walkout' ? 'The lit path leads on' : help, WORLD_W / 2, 874);
     if (this.toast) {
       ctx.fillStyle = 'rgba(11, 16, 27, 0.9)';
@@ -1361,6 +1631,34 @@ class AfterglowGame {
     });
   }
 
+  private drawSunriseBackdrop(): void {
+    const sky = ctx.createLinearGradient(0, 0, 0, WORLD_H);
+    sky.addColorStop(0, '#25345d');
+    sky.addColorStop(0.52, '#a34f63');
+    sky.addColorStop(1, '#f2a65a');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    const glow = ctx.createRadialGradient(1180, 620, 10, 1180, 620, 340);
+    glow.addColorStop(0, 'rgba(255,226,139,0.9)');
+    glow.addColorStop(1, 'rgba(255,160,80,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(1180, 620, 340, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffd977';
+    ctx.beginPath();
+    ctx.arc(1180, 620, 72, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#20202d';
+    for (let i = 0; i < 20; i++) {
+      const x = i * 88 + (i % 3) * 13;
+      const h = 130 + ((i * 41) % 150);
+      ctx.fillRect(x, 720 - h, 76, h);
+    }
+    ctx.fillStyle = '#171620';
+    ctx.fillRect(0, 720, WORLD_W, 180);
+  }
+
   private drawCityBackdrop(): void {
     ctx.fillStyle = '#0b101c';
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
@@ -1390,7 +1688,7 @@ class AfterglowGame {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#dbe3f2';
     ctx.font = '20px system-ui, sans-serif';
-    lines.forEach((line, index) => this.drawWrappedText(line, 390, 235 + index * 68, 830, 25, 'left'));
+    lines.forEach((line, index) => this.drawWrappedText(line, 390, 235 + index * 56, 830, 25, 'left'));
   }
 
   private drawWrappedText(text: string, x: number, y: number, maxWidth: number, lineHeight: number, align: CanvasTextAlign): void {
@@ -1446,6 +1744,8 @@ class AfterglowGame {
       level: this.level.id,
       score: this.score(),
       beamOn: this.beamOn,
+      activeGels: [...this.activeGels],
+      completedZones: [...this.completedZones],
       fps: this.fps,
       startTimestamp: this.startTimestamp,
       lights: this.lights,
@@ -1454,7 +1754,7 @@ class AfterglowGame {
       inventory: [...this.inventory],
       fuel: this.fuel,
       propsUsed: this.placedPropCount(),
-      viewport: { scale: this.scale, offsetX: this.offsetX, offsetY: this.offsetY }
+      viewport: { scale: this.scale, offsetX: this.offsetX, offsetY: this.offsetY, canvasWidth: canvas.width, canvasHeight: canvas.height }
     };
   }
 }

@@ -12,6 +12,5 @@ body {
   position: fixed;
   touch-action: none;
   cursor: crosshair;
-  image-rendering: pixelated;
   background: radial-gradient(circle at 50% 25%, #182033 0%, #080b12 70%);
 }
