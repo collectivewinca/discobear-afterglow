@@ -190,7 +190,11 @@ export function traceBeam(
         const col = Math.floor(((p.x - level.wall.x) / level.wall.w) * level.grid.cols);
         const row = Math.floor(((p.y - level.wall.y) / level.wall.h) * level.grid.rows);
         if (col >= 0 && col < level.grid.cols && row >= 0 && row < level.grid.rows) {
-          if (!stencilOpenings || stencilOpenings.some((opening) => pointInPolygon(p, opening))) {
+          const cellCentre = {
+            x: level.wall.x + (col + 0.5) * masks.cellW,
+            y: level.wall.y + (row + 0.5) * masks.cellH
+          };
+          if (!stencilOpenings || stencilOpenings.some((opening) => pointInPolygon(cellCentre, opening))) {
             cells.add(row * level.grid.cols + col);
           }
         }

@@ -240,6 +240,7 @@ describe('geometry and scoring', () => {
     const clipped = runLevel2Route(level2MirrorRoute, true, true);
     const unclipped = runLevel2Route(level2MirrorRoute, true, false);
     expect(clipped.match).toBeGreaterThan(unclipped.match);
+    expect(clipped.wrong).toBe(0);
     expect(clipped.wrong).toBeLessThan(unclipped.wrong);
   });
 
