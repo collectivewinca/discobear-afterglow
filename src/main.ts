@@ -95,6 +95,7 @@ class AfterglowGame {
   private completedLevels = new Set<number>();
   private cart: Rect | null = null;
   private fuel = 0;
+  private kitAutoOpenBlocked = false;
 
   constructor() {
     const muralContext = this.muralCanvas.getContext('2d');
@@ -160,7 +161,9 @@ class AfterglowGame {
     } else {
       this.updateBearMovement(dt);
       if (this.level.id === level1.id && this.mode === 'explore' && this.level.kitPosition) {
-        if (dist({ x: this.bearX, y: this.bearY }, this.level.kitPosition) < 90) {
+        const kitDistance = dist({ x: this.bearX, y: this.bearY }, this.level.kitPosition);
+        if (kitDistance > 130) this.kitAutoOpenBlocked = false;
+        if (kitDistance < 90 && !this.kitAutoOpenBlocked) {
           this.mode = 'setup';
           this.showToast('Light kit open — drag props into place');
         }
@@ -327,7 +330,9 @@ class AfterglowGame {
     }
 
     if (this.level.kitPosition && dist(bear, this.level.kitPosition) < 120) {
-      this.mode = this.mode === 'setup' ? 'explore' : 'setup';
+      const leavingSetup = this.mode === 'setup';
+      this.mode = leavingSetup ? 'explore' : 'setup';
+      this.kitAutoOpenBlocked = leavingSetup;
       this.showToast(this.mode === 'setup' ? 'Light setup mode' : 'Exploring — E near the shutters returns to setup');
       return;
     }
@@ -459,6 +464,7 @@ class AfterglowGame {
     this.inventory = new Set<string>();
     this.cart = this.level.cart ? structuredClone(this.level.cart) : null;
     this.fuel = 0;
+    this.kitAutoOpenBlocked = false;
     this.beamDirty = true;
     this.muralCanvas.width = this.level.wall.w;
     this.muralCanvas.height = this.level.wall.h;
