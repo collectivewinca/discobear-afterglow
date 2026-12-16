@@ -51,7 +51,7 @@ const WORLD_H = 900;
 const canvasElement = document.querySelector<HTMLCanvasElement>('#game');
 if (!canvasElement) throw new Error('Missing game canvas');
 const canvas: HTMLCanvasElement = canvasElement;
-const context2d = canvas.getContext('2d');
+const context2d = canvas.getContext('2d', { alpha: false });
 if (!context2d) throw new Error('Canvas 2D is unavailable');
 const ctx: CanvasRenderingContext2D = context2d;
 
@@ -113,14 +113,18 @@ class AfterglowGame {
   }
 
   private resize(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
-    canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
-    canvas.style.width = `${window.innerWidth}px`;
-    canvas.style.height = `${window.innerHeight}px`;
-    this.scale = Math.min(canvas.width / WORLD_W, canvas.height / WORLD_H);
-    this.offsetX = (canvas.width - WORLD_W * this.scale) / 2;
-    this.offsetY = (canvas.height - WORLD_H * this.scale) / 2;
+    canvas.width = 1280;
+    canvas.height = 720;
+    const cssScale = Math.min(window.innerWidth / WORLD_W, window.innerHeight / WORLD_H);
+    const cssWidth = Math.max(1, Math.floor(WORLD_W * cssScale));
+    const cssHeight = Math.max(1, Math.floor(WORLD_H * cssScale));
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${cssHeight}px`;
+    canvas.style.left = `${Math.floor((window.innerWidth - cssWidth) / 2)}px`;
+    canvas.style.top = `${Math.floor((window.innerHeight - cssHeight) / 2)}px`;
+    this.scale = canvas.width / WORLD_W;
+    this.offsetX = 0;
+    this.offsetY = 0;
   }
 
   private toWorld(event: PointerEvent): Vec {
