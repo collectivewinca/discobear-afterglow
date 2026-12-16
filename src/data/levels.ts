@@ -114,7 +114,7 @@ export const level2: LevelData = {
   story:
     'The light path leads under the elevated tracks to an empty night market. Two shutters hold the second station, painted in colours that only show when the right light finds them.',
   winText: 'The night train glows across both shutters. String lights switch on along the path.',
-  winThreshold: 60,
+  winThreshold: 65,
   theme: 'market',
   wall: { x: 400, y: 180, w: 800, h: 440 },
   wallSegments: [

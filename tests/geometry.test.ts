@@ -125,6 +125,7 @@ describe('geometry and scoring', () => {
 
     expose('magenta', 520, 812, -96);
     expose('magenta', 980, 812, -84);
+    expect(scoreDeveloped(developed, masks).match).toBeLessThan(level2.winThreshold);
     expose('cyan', 610, 812, -94);
     expose('cyan', 1080, 812, -86);
     const score = scoreDeveloped(developed, masks);

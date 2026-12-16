@@ -13,7 +13,7 @@
 - Fixed the production build so `dist/index.html` works when opened directly from disk as a single-file bundle and when served statically.
 - Fixed the title layout so Credits no longer overlaps Discobear, letterboxed the fixed 16:9 game world with correct input mapping, and kept all five target window sizes centred.
 - Extended geometry tests for colour-aware scoring, shutter-gap masks and Level 2 winnability.
-- Fixed review issues so collected props survive undo, uncollected mirrors do not redirect beams, victory walkout controls stay locked, and leaving the Soho kit does not immediately reopen it.
+- Fixed review issues so collected props survive undo, uncollected mirrors do not redirect beams, victory walkout controls stay locked, leaving the Soho kit does not immediately reopen it, and the Night Market requires some cyan coverage to win.
 
 ### 2026-12-14
 
