@@ -580,7 +580,7 @@ class AfterglowGame {
       return;
     }
     if (!this.activeGels.has(colour)) {
-      if (this.activeGels.size === 0) this.saveSnapshot();
+      this.saveSnapshot();
       this.activeGels.add(colour);
       this.selected = { type: 'light', index };
     } else {
