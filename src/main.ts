@@ -283,6 +283,7 @@ class AfterglowGame {
       return;
     }
     if (this.paused) return;
+    if (this.mode === 'walkout') return;
     if (event.repeat && key !== 'r') return;
     if (key === 'e') {
       this.interact();
@@ -1284,7 +1285,7 @@ class AfterglowGame {
     if (this.level.generator) this.drawFuelGauge(time, 1048, 15);
     const buttonX = this.level.generator ? 1150 : 1130;
     if (this.mode === 'setup') this.drawButton(this.beamOn ? 'Beam on' : 'Develop', buttonX, 14, 128, 44, () => this.toggleBeam(), true);
-    this.drawButton('Undo Z', buttonX + 140, 14, 96, 44, () => this.undo());
+    if (this.mode !== 'walkout') this.drawButton('Undo Z', buttonX + 140, 14, 96, 44, () => this.undo());
     this.drawButton('Restart', buttonX + 248, 14, 100, 44, () => {
       this.saveSnapshot();
       this.resetLevel();
