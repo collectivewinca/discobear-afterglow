@@ -43,6 +43,7 @@ export interface PropSpot {
   kind: 'light' | 'mirror' | 'mask';
   pos: Vec;
   high?: boolean;
+  requiresZoneId?: string;
 }
 
 export interface GeneratorData {
@@ -102,6 +103,7 @@ export interface LevelData {
   stencilMask?: StencilMaskData;
   fireEscape?: FireEscapeData;
   zoneWinThreshold?: number;
+  hiddenFill?: 'zones' | 'wall';
 }
 
 export interface Score {

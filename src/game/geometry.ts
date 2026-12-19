@@ -79,7 +79,7 @@ export function createMasks(level: LevelData): Masks {
         zoneIndex[i] = containingZoneIndex;
         targetTotal++;
       }
-      if (hiddenPolygons.some((polygon) => pointInPolygon(p, polygon))) {
+      if (level.hiddenFill === 'wall' || hiddenPolygons.some((polygon) => pointInPolygon(p, polygon))) {
         hidden[i] = 1;
       }
     }

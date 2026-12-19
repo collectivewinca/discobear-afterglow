@@ -11,7 +11,7 @@ import {
   traceBeam
 } from './game/geometry.ts';
 import type { BeamTrace } from './game/geometry.ts';
-import { applyZoneCompletions, tickGenerator, zoneProgresses } from './game/progression.ts';
+import { applyZoneCompletions, isPropUnlocked, propsUnlockedByZone, tickGenerator, zoneProgresses } from './game/progression.ts';
 import { climbLadderY, withinLadderVerticalRange } from './game/traversal.ts';
 import type { GelColour, LevelData, LightProp, MirrorProp, Rect, Vec } from './game/types.ts';
 
@@ -52,6 +52,7 @@ interface ColouredTrace {
 
 const WORLD_W = 1600;
 const WORLD_H = 900;
+const MURAL_SCALE = 4;
 const canvasElement = document.querySelector<HTMLCanvasElement>('#game');
 if (!canvasElement) throw new Error('Missing game canvas');
 const canvas: HTMLCanvasElement = canvasElement;
@@ -237,7 +238,13 @@ class AfterglowGame {
     this.completedZones = result.completedZoneIds;
     this.fuel = result.fuel;
     if (result.newlyCompletedZoneIds.length > 0 && !result.allComplete) {
-      this.showToast('Relay powered — generator fuel topped up');
+      const unlocked = result.newlyCompletedZoneIds.flatMap((zoneId) => propsUnlockedByZone(this.level, zoneId));
+      if (unlocked.length > 0) {
+        const names = unlocked.map((spot) => spot.label).join(' and ');
+        this.showToast(`Relay powered — rooftop cable unlocks the ${names}`);
+      } else {
+        this.showToast('Relay powered — generator fuel topped up');
+      }
     }
     if (result.allComplete) {
       const progresses = zoneProgresses(this.developed, this.masks, this.level);
@@ -379,6 +386,10 @@ class AfterglowGame {
     const bear = { x: this.bearX, y: this.bearY };
     for (const spot of this.level.propSpots ?? []) {
       if (this.inventory.has(spot.id) || dist(bear, spot.pos) > 82) continue;
+      if (!isPropUnlocked(spot, this.completedZones)) {
+        this.showToast('Power the previous rooftop relay to unlock this kit piece');
+        return;
+      }
       if (spot.high && !this.highShelfReachable()) {
         this.showToast('Push the handcart under the high shelf first');
         return;
@@ -411,7 +422,7 @@ class AfterglowGame {
       this.level.theme === 'market'
         ? 'Search the stalls for light-kit props'
         : this.level.theme === 'rooftop'
-          ? 'Climb the fire-escape ladders to reach the light-kit props'
+          ? 'Climb the fire-escape ladders. Power each relay to unlock the next kit piece'
           : 'Walk to the light kit'
     );
   }
@@ -545,8 +556,10 @@ class AfterglowGame {
     this.fuel = 0;
     this.kitAutoOpenBlocked = false;
     this.beamDirty = true;
-    this.muralCanvas.width = this.level.wall.w;
-    this.muralCanvas.height = this.level.wall.h;
+    this.muralCanvas.width = Math.max(1, Math.round(this.level.wall.w * MURAL_SCALE));
+    this.muralCanvas.height = Math.max(1, Math.round(this.level.wall.h * MURAL_SCALE));
+    this.muralCtx.setTransform(1, 0, 0, 1, 0, 0);
+    this.muralCtx.imageSmoothingEnabled = true;
     this.muralCtx.clearRect(0, 0, this.muralCanvas.width, this.muralCanvas.height);
   }
 
@@ -686,8 +699,16 @@ class AfterglowGame {
     const col = cell % this.level.grid.cols;
     const row = Math.floor(cell / this.level.grid.cols);
     const bits = this.developed[cell];
-    this.muralCtx.fillStyle = bits ? this.colourForBits(bits) : 'rgba(0,0,0,0)';
-    this.muralCtx.fillRect(col * this.masks.cellW, row * this.masks.cellH, this.masks.cellW + 0.35, this.masks.cellH + 0.35);
+    if (!bits) return;
+    const x = col * this.masks.cellW * MURAL_SCALE;
+    const y = row * this.masks.cellH * MURAL_SCALE;
+    const w = this.masks.cellW * MURAL_SCALE;
+    const h = this.masks.cellH * MURAL_SCALE;
+    const radius = Math.max(w, h) * 0.62;
+    this.muralCtx.fillStyle = this.colourForBits(bits);
+    this.muralCtx.beginPath();
+    this.muralCtx.arc(x + w * 0.5, y + h * 0.5, radius, 0, Math.PI * 2);
+    this.muralCtx.fill();
   }
 
   private repaintMural(): void {
@@ -768,8 +789,8 @@ class AfterglowGame {
       'Drag a work light or mirror. Drag a round handle, or press R, to turn it.',
       'Press Space to switch every placed beam. Press 1 for gold, 2 for magenta or 3 for cyan to fire one gel.',
       'The stencil mask clips light into its open shapes; colour choice decides which paint develops.',
-      'In the market, find the gelled lights, mirror and stencil mask in the stalls.',
-      'On the rooftop, climb fire-escape ladders, collect the gels and power all three relays.',
+      'In the market, find gels, the mirror and the stencil mask. The mask is required to win.',
+      'On the rooftop, each powered relay lights a cable that unlocks the next light or mirror.',
       'Pull-start the generator for light. Finished rooftop relays top up fuel; darkness is never a fail state.',
       'Esc pauses. Lights, mirrors, colour gels, masks and shadows shape each mural.'
     ]);
@@ -1052,7 +1073,8 @@ class AfterglowGame {
   private drawMuralAndStencil(): void {
     const wall = this.level.wall;
     ctx.save();
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     if (this.level.wallSegments) {
       for (const segment of this.level.wallSegments) {
         ctx.save();
@@ -1194,7 +1216,14 @@ class AfterglowGame {
   private drawPropSpots(): void {
     for (const spot of this.level.propSpots ?? []) {
       if (this.inventory.has(spot.id)) continue;
-      this.drawPickup(spot.pos, spot.kind, spot.label, spot.high ? '#f7ca45' : '#dce8ff');
+      const unlocked = isPropUnlocked(spot, this.completedZones);
+      this.drawPickup(
+        spot.pos,
+        spot.kind,
+        unlocked ? spot.label : 'locked until relay',
+        unlocked ? (spot.high ? '#f7ca45' : '#dce8ff') : '#66738b',
+        unlocked
+      );
     }
   }
 
@@ -1270,6 +1299,26 @@ class AfterglowGame {
     for (const relay of this.level.relays ?? []) {
       const powered = this.completedZones.has(relay.zoneId);
       const colour = this.colourForBits(bitForColour(relay.colour));
+      const unlocks = propsUnlockedByZone(this.level, relay.zoneId);
+      for (const spot of unlocks) {
+        ctx.strokeStyle = powered ? colour : 'rgba(90,104,128,0.55)';
+        ctx.lineWidth = powered ? 5 : 2;
+        ctx.setLineDash(powered ? [] : [8, 10]);
+        ctx.beginPath();
+        ctx.moveTo(relay.pos.x, relay.pos.y + 30);
+        ctx.quadraticCurveTo((relay.pos.x + spot.pos.x) / 2, Math.max(relay.pos.y, spot.pos.y) + 80, spot.pos.x, spot.pos.y - 28);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (powered) {
+          const pulse = 0.45 + Math.sin(time / 140) * 0.2;
+          ctx.strokeStyle = `rgba(255,255,255,${pulse})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(relay.pos.x, relay.pos.y + 30);
+          ctx.quadraticCurveTo((relay.pos.x + spot.pos.x) / 2, Math.max(relay.pos.y, spot.pos.y) + 80, spot.pos.x, spot.pos.y - 28);
+          ctx.stroke();
+        }
+      }
       ctx.strokeStyle = powered ? colour : 'rgba(151,164,190,0.58)';
       ctx.lineWidth = powered ? 5 : 3;
       ctx.beginPath();
@@ -1287,18 +1336,18 @@ class AfterglowGame {
       ctx.moveTo(relay.pos.x, relay.pos.y + 21);
       ctx.lineTo(relay.pos.x, relay.pos.y + 30);
       ctx.stroke();
-      if (powered) {
-        ctx.fillStyle = colour;
-        ctx.font = '14px system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('relay on', relay.pos.x, relay.pos.y + 52);
-      }
+      ctx.fillStyle = powered ? colour : '#8f9bb2';
+      ctx.font = '14px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      if (powered) ctx.fillText('relay on', relay.pos.x, relay.pos.y + 52);
+      else if (unlocks.length > 0) ctx.fillText('cable dark', relay.pos.x, relay.pos.y + 52);
     }
   }
 
-  private drawPickup(pos: Vec, kind: string, label: string, colour: string): void {
+  private drawPickup(pos: Vec, kind: string, label: string, colour: string, unlocked = true): void {
     ctx.save();
     ctx.translate(pos.x, pos.y);
+    ctx.globalAlpha = unlocked ? 1 : 0.45;
     if (kind === 'light') {
       ctx.fillStyle = label.includes('cyan') ? '#45d8f5' : label.includes('gold') ? '#f7ca45' : '#f35fd0';
       this.roundRect(-15, -28, 34, 30, 7, true);
@@ -1534,6 +1583,24 @@ class AfterglowGame {
     ctx.restore();
   }
 
+  private rooftopRelayHud(): string {
+    const live = `relays ${this.completedZones.size}/${this.level.crownZones.length}`;
+    const nextZone = this.level.crownZones.find((zone) => !this.completedZones.has(zone.id));
+    if (!nextZone) return `${live} · circuit live`;
+    const unlocks = propsUnlockedByZone(this.level, nextZone.id);
+    if (unlocks.length === 0) return `${live} · mirror bounce`;
+    return `${live} · cable to ${unlocks[0].label.replace(' work', '')}`;
+  }
+
+  private rooftopObjective(): string {
+    const nextZone = this.level.crownZones.find((zone) => !this.completedZones.has(zone.id));
+    if (!nextZone) return 'All relays live — the circuit is complete';
+    const unlocks = propsUnlockedByZone(this.level, nextZone.id).filter((spot) => !this.inventory.has(spot.id));
+    if (unlocks.length === 0) return 'Bounce the last beam to power the final relay';
+    const names = unlocks.map((spot) => spot.label.replace(' work light', '')).join(' + ');
+    return `Power this relay to light the cable and unlock the ${names}`;
+  }
+
   private drawHud(time: number): void {
     const score = this.score();
     ctx.fillStyle = 'rgba(6, 10, 18, 0.78)';
@@ -1547,7 +1614,7 @@ class AfterglowGame {
     const objective = this.level.theme === 'market'
       ? 'Find the kit props, shape the gelled beams and match the train'
       : this.level.theme === 'rooftop'
-        ? 'Climb the fire escape, collect the gels and power all three relays'
+        ? this.rooftopObjective()
         : 'Open the kit, place light + mirror, then develop the hidden crown';
     ctx.fillText(objective, 28, 59);
 
@@ -1561,7 +1628,13 @@ class AfterglowGame {
     ctx.fillText(`${displayMatch.toFixed(1)}%`, 1015, 35);
     ctx.fillStyle = '#8f9bb2';
     ctx.font = '16px system-ui, sans-serif';
-    ctx.fillText(this.level.theme === 'rooftop' ? `relays ${this.completedZones.size}/${this.level.crownZones.length}` : `target ${target}%`, 1015, 59);
+    ctx.fillText(
+      this.level.theme === 'rooftop'
+        ? this.rooftopRelayHud()
+        : `target ${target}%`,
+      1015,
+      59
+    );
 
     if (this.level.generator) this.drawFuelGauge(time, 1048, 15);
     const buttonX = this.level.generator ? 1150 : 1130;
@@ -1582,7 +1655,7 @@ class AfterglowGame {
       : this.level.theme === 'market'
         ? 'WASD/arrows move • E picks up props, uses the generator and opens shutter setup'
         : this.level.theme === 'rooftop'
-          ? 'WASD/arrows move • climb at ladders • E collects props, uses the generator and opens the kit'
+          ? 'WASD/arrows move • climb at ladders • E collects unlocked props, uses the generator and opens the kit'
           : 'WASD/arrows move • walk to the light kit • E interacts';
     ctx.fillText(this.mode === 'walkout' ? 'The lit path leads on' : help, WORLD_W / 2, 874);
     if (this.toast) {

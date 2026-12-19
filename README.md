@@ -52,19 +52,19 @@ A quiet courtyard with unlit paper lanterns holds the first station: a gold crow
 
 Two market shutters hold one picture of a night train crossing a bridge. The magenta and cyan gelled work lights develop different parts of the picture, and overlapping beams visibly mix. Props begin in different market stalls. A handcart can be pushed beneath a high shelf to reach the train stencil mask. Fixed awning shadows block direct routes, so the mirror is required for a winning score.
 
-The stencil mask now shapes the beam itself: once collected, light passes through the train-shaped open areas instead of merely unlocking development. Both shutters win at 63% stencil match. Cyan coverage is still required in practice; magenta-only coverage remains below the threshold.
+The stencil mask now shapes the beam itself: once collected, light passes through the train-shaped open areas instead of merely unlocking development. Both shutters are coated in hidden paint, so skipping the mask oversprays the stalls and stays below the 63% win threshold. Using the stencil with the mirror and cyan/magenta gels wins cleanly. Cyan coverage is still required in practice; magenta-only coverage remains below the threshold.
 
 The generator is a soft timer: pull-start it with `E`, then the work lights consume the shown fuel while they are on. When fuel runs out, the lights go dark, developed paint stays in place, and the generator can be pull-started again. There is no fail state and no reset.
 
 ## Level 3 — Bushwick: The Rooftop Circuit
 
-The path climbs a Bushwick fire escape to a rooftop water-tower wall. Discobear climbs between fire-escape platforms, collects gold, magenta and cyan work lights plus the mirror, and powers three relay zones. Each completed relay tops up the generator fuel. When fuel runs out, only the lights go dark; pull-starting the generator refills it, with no fail state.
+The path climbs a Bushwick fire escape to a rooftop water-tower wall. Discobear starts with the gold work light. Each completed relay powers a rooftop cable that unlocks the next kit piece in order: magenta after the first zone, then the cyan light and mirror after the second. The last cyan relay sits behind a tower-leg shadow, so the mirror bounce is required to win. Each completed relay also tops up the generator fuel by 18. When fuel runs out, only the lights go dark; pull-starting the generator refills it, with no fail state.
 
 There is no dawn countdown. Powering all three relays triggers the sunrise ending and completes the circuit. Level 2 results lead directly to this station, and the night map, pause menu, restart flow and real placed-prop results count all include Level 3.
 
 ## Engine and asset sources
 
-Engine: TypeScript, Vite and plain Canvas 2D. Canvas 2D keeps the dependency surface, build size and jam risk low while making beam tracing and raster scoring straightforward. The fixed 16:9 world remains letterboxed, while the canvas backing store matches the CSS display size multiplied by `devicePixelRatio` for sharper rendering on large and high-density screens. Pointer input is mapped through the same transform.
+Engine: TypeScript, Vite and plain Canvas 2D. Canvas 2D keeps the dependency surface, build size and jam risk low while making beam tracing and raster scoring straightforward. The fixed 16:9 world remains letterboxed, while the canvas backing store matches the CSS display size multiplied by `devicePixelRatio` for sharper rendering on large and high-density screens. Developed paint is stored in a 4× mural buffer and composited with high-quality bilinear smoothing so murals stay crisp when scaled up. Pointer input is mapped through the same transform.
 
 All visible game art is greybox art drawn by code during the jam. The favicon is a newly drawn SVG created for this repository. No external images, fonts, audio, CDNs, analytics, login systems or network services are used. ElevenLabs and fal are not credited because neither service is used in this build.
 
@@ -89,4 +89,4 @@ npm run typecheck
 npm run build
 ```
 
-Unit tests cover polygon and reflection geometry, scoring, stencil clipping, Level 1 winnability, Level 2 mirror-required gelled-beam winnability, magenta-only and mirrorless failure routes, Level 3 relay winnability, per-zone generator fuel top-ups, and the no-fail generator fuel-out behaviour. Browser verification includes direct-file loading, console-error checks, Level 3 fire-escape climbing, and letterboxed pointer/canvas checks at 2560×1440 and 3440×1440 at device pixel ratios 1 and 2.
+Unit tests cover polygon and reflection geometry, scoring, stencil clipping, Level 1 winnability, Level 2 stencil-required and mirror-required gelled-beam winnability, magenta-only and mirrorless failure routes, Level 3 relay-order unlocks, Level 3 mirror-required winnability, per-zone generator fuel top-ups, and the no-fail generator fuel-out behaviour. Browser verification includes direct-file loading, console-error checks, Level 3 fire-escape climbing, and letterboxed pointer/canvas checks at 2560×1440 and 3440×1440 at device pixel ratios 1 and 2.

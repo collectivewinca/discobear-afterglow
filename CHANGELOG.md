@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### 2026-12-19
+
+- Made the Level 2 stencil mask required to win: both shutters are hidden paint, so unmasked beams overspray the stalls and stay below 63%, while stencil + mirror + cyan/magenta still wins with headroom.
+- Wired Level 3 rooftop relays so developing a zone powers a visible cable and unlocks the next kit piece in order (magenta after zone one; cyan light and mirror after zone two), keeping the +18 fuel top-up per zone.
+- Made the Level 3 mirror required to win by placing a tower-leg shadow under the cyan relay; the last zone fails without a bounce and wins with one.
+- Smoothed developed paint with a 4× mural buffer, overlapping spray-dots and bilinear compositing so murals stay crisp on high-resolution displays.
+
 ### 2026-12-16
 
 - Reframed Level 1 as `Soho: The First Lantern` with the Afterglow Circuit story card, courtyard lantern presentation, new win copy and updated results actions.
