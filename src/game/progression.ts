@@ -1,4 +1,4 @@
-import type { GelColour, LevelData } from './types.ts';
+import type { GelColour, LevelData, PropSpot } from './types.ts';
 import type { Masks } from './geometry.ts';
 
 export interface ZoneProgress {
@@ -73,4 +73,12 @@ export function tickGenerator(fuel: number, elapsedSeconds: number, beamOn: bool
   if (!beamOn || fuel <= 0) return { fuel, beamOn, fail: false };
   const nextFuel = Math.max(0, fuel - elapsedSeconds);
   return { fuel: nextFuel, beamOn: nextFuel > 0, fail: false };
+}
+
+export function isPropUnlocked(spot: PropSpot, completedZoneIds: ReadonlySet<string>): boolean {
+  return !spot.requiresZoneId || completedZoneIds.has(spot.requiresZoneId);
+}
+
+export function propsUnlockedByZone(level: LevelData, zoneId: string): PropSpot[] {
+  return (level.propSpots ?? []).filter((spot) => spot.requiresZoneId === zoneId);
 }

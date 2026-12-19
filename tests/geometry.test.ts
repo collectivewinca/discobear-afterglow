@@ -9,7 +9,7 @@ import {
   scoreDeveloped,
   traceBeam
 } from '../src/game/geometry.ts';
-import { applyZoneCompletions, tickGenerator, zoneProgresses } from '../src/game/progression.ts';
+import { applyZoneCompletions, isPropUnlocked, propsUnlockedByZone, tickGenerator, zoneProgresses } from '../src/game/progression.ts';
 import { climbLadderY, withinLadderVerticalRange } from '../src/game/traversal.ts';
 import type { GelColour, LevelData } from '../src/game/types.ts';
 
@@ -70,23 +70,60 @@ const level2MirrorRoute: Level2RouteStep[] = [
   ['cyan', 812, 818, -97, 806, 496, -132]
 ];
 
-function exposeLevel3(developed: Uint8Array, lightIndex: number, x: number, y: number, degrees: number): void {
+function exposeLevel3(
+  developed: Uint8Array,
+  lightIndex: number,
+  x: number,
+  y: number,
+  degrees: number,
+  mirrorConfig?: { x: number; y: number; degrees: number }
+): void {
   const masks = createMasks(level3);
   const source = [level3.lightStart, ...(level3.extraLights ?? [])][lightIndex];
   const light = structuredClone(source);
   light.pos = { x, y };
   light.angle = (degrees * Math.PI) / 180;
   const mirror = structuredClone(level3.mirrorStart);
-  mirror.pos = { x: -1000, y: -1000 };
+  if (mirrorConfig) {
+    mirror.pos = { x: mirrorConfig.x, y: mirrorConfig.y };
+    mirror.angle = (mirrorConfig.degrees * Math.PI) / 180;
+  } else {
+    mirror.pos = { x: -1000, y: -1000 };
+  }
   const bit = bitForColour(light.colour);
   for (const cell of traceBeam(level3, masks, light, mirror).cells) {
     if (masks.hidden[cell]) developed[cell] |= bit;
   }
 }
 
-function exposeLevel3Route(developed: Uint8Array, route: Array<[number, number, number, number]>): void {
-  for (const [lightIndex, x, y, degrees] of route) exposeLevel3(developed, lightIndex, x, y, degrees);
+function exposeLevel3Route(
+  developed: Uint8Array,
+  route: Array<[number, number, number, number, number?, number?, number?]>
+): void {
+  for (const [lightIndex, x, y, degrees, mx, my, mirrorDegrees] of route) {
+    exposeLevel3(
+      developed,
+      lightIndex,
+      x,
+      y,
+      degrees,
+      mx !== undefined && my !== undefined && mirrorDegrees !== undefined
+        ? { x: mx, y: my, degrees: mirrorDegrees }
+        : undefined
+    );
+  }
 }
+
+const level3GoldMagentaRoute: Array<[number, number, number, number]> = [
+  [0, 390, 812, -90],
+  [0, 690, 812, -110],
+  [1, 900, 812, -105]
+];
+
+const level3MirrorWinRoute: Array<[number, number, number, number, number?, number?, number?]> = [
+  ...level3GoldMagentaRoute,
+  [2, 1190, 720, -92, 1230, 410, 55]
+];
 
 describe('geometry and scoring', () => {
   it('detects points inside a polygon', () => {
@@ -231,10 +268,17 @@ describe('geometry and scoring', () => {
     expect(score.match).toBeLessThan(level2.winThreshold);
   });
 
-  it('can win Level 2 with cyan, magenta and mirror bounces with headroom', () => {
-    const score = runLevel2Route(level2MirrorRoute, true);
+  it('can win Level 2 with stencil, mirror and cyan/magenta gels with headroom', () => {
+    const score = runLevel2Route(level2MirrorRoute, true, true);
     expect(score.match).toBeGreaterThanOrEqual(level2.winThreshold);
     expect(score.match - level2.winThreshold).toBeGreaterThan(5);
+    expect(score.wrong).toBe(0);
+  });
+
+  it('keeps the Level 2 route below the win threshold without the stencil mask', () => {
+    const score = runLevel2Route(level2MirrorRoute, true, false);
+    expect(score.match).toBeLessThan(level2.winThreshold);
+    expect(score.wrong).toBeGreaterThan(0);
   });
 
   it('makes the Level 2 stencil shape useful rather than cosmetic', () => {
@@ -245,15 +289,42 @@ describe('geometry and scoring', () => {
     expect(clipped.wrong).toBeLessThan(unclipped.wrong);
   });
 
-  it('can win Level 3 by lighting all three relay zones', () => {
+  it('treats the whole Level 2 shutter wall as hidden paint so unmasked beams overspray', () => {
+    expect(level2.hiddenFill).toBe('wall');
+    const masks = createMasks(level2);
+    let hiddenNotTarget = 0;
+    for (let i = 0; i < masks.target.length; i++) {
+      if (masks.hidden[i] && !masks.target[i]) hiddenNotTarget++;
+    }
+    expect(hiddenNotTarget).toBeGreaterThan(masks.targetTotal);
+  });
+
+  it('unlocks Level 3 props in relay order', () => {
+    const spots = Object.fromEntries((level3.propSpots ?? []).map((spot) => [spot.id, spot]));
+    expect(isPropUnlocked(spots['rooftop-gold-light'], new Set())).toBe(true);
+    expect(isPropUnlocked(spots['rooftop-magenta-light'], new Set())).toBe(false);
+    expect(isPropUnlocked(spots['rooftop-cyan-light'], new Set())).toBe(false);
+    expect(isPropUnlocked(spots['rooftop-mirror'], new Set())).toBe(false);
+
+    const afterOne = new Set(['zone-one']);
+    expect(isPropUnlocked(spots['rooftop-magenta-light'], afterOne)).toBe(true);
+    expect(isPropUnlocked(spots['rooftop-cyan-light'], afterOne)).toBe(false);
+    expect(isPropUnlocked(spots['rooftop-mirror'], afterOne)).toBe(false);
+    expect(propsUnlockedByZone(level3, 'zone-one').map((spot) => spot.id)).toEqual(['rooftop-magenta-light']);
+
+    const afterTwo = new Set(['zone-one', 'zone-two']);
+    expect(isPropUnlocked(spots['rooftop-cyan-light'], afterTwo)).toBe(true);
+    expect(isPropUnlocked(spots['rooftop-mirror'], afterTwo)).toBe(true);
+    expect(propsUnlockedByZone(level3, 'zone-two').map((spot) => spot.id)).toEqual([
+      'rooftop-cyan-light',
+      'rooftop-mirror'
+    ]);
+  });
+
+  it('can win Level 3 by lighting all three relay zones with the mirror', () => {
     const masks = createMasks(level3);
     const developed = new Uint8Array(masks.target.length);
-    exposeLevel3Route(developed, [
-      [0, 390, 812, -90],
-      [0, 690, 812, -110],
-      [1, 900, 812, -105],
-      [2, 990, 812, -80]
-    ]);
+    exposeLevel3Route(developed, level3MirrorWinRoute);
     const progresses = zoneProgresses(developed, masks, level3);
     expect(progresses).toHaveLength(3);
     for (const progress of progresses) {
@@ -271,6 +342,32 @@ describe('geometry and scoring', () => {
     expect(result.newlyCompletedZoneIds).toHaveLength(3);
   });
 
+  it('keeps Level 3 unwinnable without the mirror', () => {
+    const masks = createMasks(level3);
+    const developed = new Uint8Array(masks.target.length);
+    exposeLevel3Route(developed, [
+      ...level3GoldMagentaRoute,
+      [2, 1190, 720, -92],
+      [2, 990, 812, -80],
+      [2, 1100, 812, -90],
+      [2, 1220, 700, -90]
+    ]);
+    const progresses = zoneProgresses(developed, masks, level3);
+    expect(progresses[0].match).toBeGreaterThanOrEqual(level3.zoneWinThreshold ?? level3.winThreshold);
+    expect(progresses[1].match).toBeGreaterThanOrEqual(level3.zoneWinThreshold ?? level3.winThreshold);
+    expect(progresses[2].match).toBeLessThan(level3.zoneWinThreshold ?? level3.winThreshold);
+    const result = applyZoneCompletions(
+      progresses,
+      new Set<string>(),
+      10,
+      level3.generator!.duration,
+      level3.generator!.topUp!,
+      level3.zoneWinThreshold ?? level3.winThreshold
+    );
+    expect(result.allComplete).toBe(false);
+    expect(result.completedZoneIds.has('zone-three')).toBe(false);
+  });
+
   it('tops up generator fuel once for each completed Level 3 zone', () => {
     const masks = createMasks(level3);
     const developed = new Uint8Array(masks.target.length);
@@ -279,7 +376,11 @@ describe('geometry and scoring', () => {
     const threshold = level3.zoneWinThreshold ?? level3.winThreshold;
     const duration = level3.generator!.duration;
     const topUp = level3.generator!.topUp!;
-    const completeWith = (route: Array<[number, number, number, number]>, expectedZone: string, expectedFuel: number) => {
+    const completeWith = (
+      route: Array<[number, number, number, number, number?, number?, number?]>,
+      expectedZone: string,
+      expectedFuel: number
+    ) => {
       exposeLevel3Route(developed, route);
       const result = applyZoneCompletions(zoneProgresses(developed, masks, level3), completed, fuel, duration, topUp, threshold);
       expect(result.newlyCompletedZoneIds).toEqual([expectedZone]);
@@ -297,7 +398,7 @@ describe('geometry and scoring', () => {
       28
     );
     completeWith([[1, 900, 812, -105]], 'zone-two', 46);
-    completeWith([[2, 990, 812, -80]], 'zone-three', duration);
+    completeWith([[2, 1190, 720, -92, 1230, 410, 55]], 'zone-three', duration);
     expect(completed.size).toBe(3);
   });
 

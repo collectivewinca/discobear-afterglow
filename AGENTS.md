@@ -15,6 +15,6 @@ Rules for agents working in this repository (Discobear: Afterglow, an entry for 
 
 Implementation conventions for the current slice:
 
-- Level geometry, target zones, prop starts, blockers and scoring thresholds belong in `src/data/levels.ts`, not in render code.
+- Level geometry, target zones, prop starts, blockers, scoring thresholds, hidden-fill rules and relay unlocks belong in `src/data/levels.ts`, not in render code.
 - The renderer is plain Canvas 2D; keep the static build small and dependency-light.
 - Placeholder and greybox art must be drawn by code or newly created in the repository during the jam.

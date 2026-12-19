@@ -137,6 +137,7 @@ export const level2: LevelData = {
   grid: { cols: 100, rows: 55 },
   crownZones: level2Zones,
   hiddenDilation: 1.04,
+  hiddenFill: 'wall',
   blockers: [
     { x: 764, y: 180, w: 72, h: 250 },
     { x: 860, y: 205, w: 305, h: 45 },
@@ -242,9 +243,10 @@ export const level3Foundation: LevelData = {
   blockers: [
     { x: 666, y: 238, w: 34, h: 270 },
     { x: 910, y: 205, w: 38, h: 315 },
-    { x: 520, y: 455, w: 110, h: 42 }
+    { x: 520, y: 455, w: 110, h: 42 },
+    { x: 940, y: 468, w: 248, h: 86 }
   ],
-  blockerLabels: ['vent shadow', 'pipe shadow', 'bulkhead shadow'],
+  blockerLabels: ['vent shadow', 'pipe shadow', 'bulkhead shadow', 'tower-leg shadow'],
   lightStart: {
     id: 'rooftop-gold-light',
     pos: { x: 520, y: 812 },
@@ -287,9 +289,9 @@ export const level3Foundation: LevelData = {
   exitX: 1460,
   propSpots: [
     { id: 'rooftop-gold-light', label: 'gold work light', kind: 'light', pos: { x: 165, y: 756 } },
-    { id: 'rooftop-magenta-light', label: 'magenta work light', kind: 'light', pos: { x: 255, y: 586 } },
-    { id: 'rooftop-cyan-light', label: 'cyan work light', kind: 'light', pos: { x: 445, y: 416 } },
-    { id: 'rooftop-mirror', label: 'mirror', kind: 'mirror', pos: { x: 575, y: 586 } }
+    { id: 'rooftop-magenta-light', label: 'magenta work light', kind: 'light', pos: { x: 255, y: 586 }, requiresZoneId: 'zone-one' },
+    { id: 'rooftop-cyan-light', label: 'cyan work light', kind: 'light', pos: { x: 445, y: 416 }, requiresZoneId: 'zone-two' },
+    { id: 'rooftop-mirror', label: 'mirror', kind: 'mirror', pos: { x: 575, y: 586 }, requiresZoneId: 'zone-two' }
   ],
   fireEscape: {
     platforms: [
