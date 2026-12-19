@@ -9,7 +9,15 @@
 - Added the playable Level 2 `Lower East Side: The Night Market` greybox with two shutter walls, magenta and cyan gelled lights, visible colour mixing, a stencil mask pickup, fixed awning shadows, a mirror, market-stall prop finding, pushable handcart and high shelf.
 - Added the soft generator timer for Level 2: lights consume fuel only while on, developed paint persists when power runs out, and the generator can be pull-started again.
 - Added a night map level select, pause-menu map access, title-to-Level 2 progression and real placed-prop counts on results screens.
-- Added Level 3 rooftop data groundwork; the rooftop is not playable yet.
+- Added playable Level 3 `Bushwick: The Rooftop Circuit` with fire-escape climbing, three relay zones, generator fuel top-ups per completed relay, and a sunrise ending with no dawn countdown or fail state.
+- Connected Level 3 through the title flow, night map, Level 2 results, pause menu, restart flow and real placed-prop results counts.
+- Made the Level 2 train stencil clip beam light to its open areas once collected, rather than only gating development.
+- Made Level 2 mirror-required for a winning route, lowered its win threshold to 63% for real headroom, and kept cyan coverage necessary in practice.
+- Added separate gel keys: `1` toggles gold, `2` toggles magenta and `3` toggles cyan.
+- Rendered the fixed 16:9 world at the displayed canvas size multiplied by `devicePixelRatio` for sharper large-screen output while preserving letterboxed pointer mapping.
+- Fixed gel undo checkpoints so activating a second colour does not erase the first colour's developed paint.
+- Aligned stencil clipping with the scored mural cells so shaped light does not create edge overspray.
+- Fixed rooftop ladder traversal with endpoint snapping and vertical tolerance, keeping sideways movement locked during climbs.
 - Fixed the production build so `dist/index.html` works when opened directly from disk as a single-file bundle and when served statically.
 - Fixed the title layout so Credits no longer overlaps Discobear, letterboxed the fixed 16:9 game world with correct input mapping, and kept all five target window sizes centred.
 - Extended geometry tests for colour-aware scoring, shutter-gap masks and Level 2 winnability.

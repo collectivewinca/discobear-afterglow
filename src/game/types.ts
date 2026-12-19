@@ -48,6 +48,25 @@ export interface PropSpot {
 export interface GeneratorData {
   pos: Vec;
   duration: number;
+  topUp?: number;
+}
+
+export interface RelayData {
+  id: string;
+  zoneId: string;
+  pos: Vec;
+  colour: GelColour;
+}
+
+export interface StencilMaskData {
+  id: string;
+  label: string;
+  openings: Vec[][];
+}
+
+export interface FireEscapeData {
+  platforms: Rect[];
+  ladders: Rect[];
 }
 
 export interface LevelData {
@@ -79,6 +98,10 @@ export interface LevelData {
   cart?: Rect;
   highShelf?: Rect;
   generator?: GeneratorData;
+  relays?: RelayData[];
+  stencilMask?: StencilMaskData;
+  fireEscape?: FireEscapeData;
+  zoneWinThreshold?: number;
 }
 
 export interface Score {

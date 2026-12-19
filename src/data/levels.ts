@@ -1,4 +1,4 @@
-import type { LevelData, Vec } from '../game/types.ts';
+import type { CrownZone, LevelData, Vec } from '../game/types.ts';
 
 const crownLeft = [
   { x: 556, y: 592 },
@@ -108,13 +108,26 @@ export const level1: LevelData = {
   exitX: 1460
 };
 
+const level2Zones: CrownZone[] = [
+  ...windowXs.map((x, index) => ({
+    id: `cyan-window-${index + 1}`,
+    label: `Cyan train window ${index + 1}`,
+    colour: 'cyan' as const,
+    points: rectPoints(x, 414, 86, 48)
+  })),
+  { id: 'cyan-bridge-deck', label: 'Cyan bridge deck', colour: 'cyan', points: bridgeDeck },
+  { id: 'cyan-left-brace', label: 'Cyan left bridge brace', colour: 'cyan', points: bridgeLeftBrace },
+  { id: 'cyan-right-brace', label: 'Cyan right bridge brace', colour: 'cyan', points: bridgeRightBrace },
+  { id: 'magenta-train-body', label: 'Magenta night train body', colour: 'magenta', points: trainBody }
+];
+
 export const level2: LevelData = {
   id: 'les-night-market',
   name: 'Lower East Side: The Night Market',
   story:
     'The light path leads under the elevated tracks to an empty night market. Two shutters hold the second station, painted in colours that only show when the right light finds them.',
   winText: 'The night train glows across both shutters. String lights switch on along the path.',
-  winThreshold: 65,
+  winThreshold: 63,
   theme: 'market',
   wall: { x: 400, y: 180, w: 800, h: 440 },
   wallSegments: [
@@ -122,24 +135,15 @@ export const level2: LevelData = {
     { x: 840, y: 180, w: 360, h: 440 }
   ],
   grid: { cols: 100, rows: 55 },
-  crownZones: [
-    ...windowXs.map((x, index) => ({
-      id: `cyan-window-${index + 1}`,
-      label: `Cyan train window ${index + 1}`,
-      colour: 'cyan' as const,
-      points: rectPoints(x, 414, 86, 48)
-    })),
-    { id: 'cyan-bridge-deck', label: 'Cyan bridge deck', colour: 'cyan', points: bridgeDeck },
-    { id: 'cyan-left-brace', label: 'Cyan left bridge brace', colour: 'cyan', points: bridgeLeftBrace },
-    { id: 'cyan-right-brace', label: 'Cyan right bridge brace', colour: 'cyan', points: bridgeRightBrace },
-    { id: 'magenta-train-body', label: 'Magenta night train body', colour: 'magenta', points: trainBody }
-  ],
-  hiddenDilation: 1.018,
+  crownZones: level2Zones,
+  hiddenDilation: 1.04,
   blockers: [
-    { x: 764, y: 180, w: 72, h: 440 },
-    { x: 860, y: 205, w: 305, h: 45 }
+    { x: 764, y: 180, w: 72, h: 250 },
+    { x: 860, y: 205, w: 305, h: 45 },
+    { x: 400, y: 500, w: 360, h: 34 },
+    { x: 840, y: 500, w: 360, h: 34 }
   ],
-  blockerLabels: ['awning shadow', 'awning shadow'],
+  blockerLabels: ['awning shadow', 'awning shadow', 'awning shadow', 'awning shadow'],
   lightStart: {
     id: 'magenta-light',
     pos: { x: 610, y: 812 },
@@ -177,6 +181,11 @@ export const level2: LevelData = {
     { id: 'market-mirror', label: 'mirror', kind: 'mirror', pos: { x: 800, y: 610 } },
     { id: 'train-stencil-mask', label: 'train stencil mask', kind: 'mask', pos: { x: 1168, y: 492 }, high: true }
   ],
+  stencilMask: {
+    id: 'train-stencil-mask',
+    label: 'train stencil mask',
+    openings: level2Zones.map((zone) => zone.points)
+  },
   stalls: [
     { x: 90, y: 635, w: 250, h: 170 },
     { x: 675, y: 635, w: 250, h: 170 },
@@ -187,42 +196,119 @@ export const level2: LevelData = {
   generator: { pos: { x: 365, y: 790 }, duration: 55 }
 };
 
+const relayZoneOne = [
+  { x: 438, y: 302 },
+  { x: 502, y: 238 },
+  { x: 606, y: 238 },
+  { x: 652, y: 302 },
+  { x: 652, y: 438 },
+  { x: 438, y: 438 }
+];
+
+const relayZoneTwo = [
+  { x: 710, y: 260 },
+  { x: 800, y: 205 },
+  { x: 890, y: 260 },
+  { x: 890, y: 462 },
+  { x: 710, y: 462 }
+];
+
+const relayZoneThree = [
+  { x: 962, y: 318 },
+  { x: 1032, y: 250 },
+  { x: 1138, y: 250 },
+  { x: 1188, y: 318 },
+  { x: 1188, y: 474 },
+  { x: 962, y: 474 }
+];
+
 export const level3Foundation: LevelData = {
   id: 'bushwick-rooftop-circuit',
   name: 'Bushwick: The Rooftop Circuit',
   story:
-    'The path climbs a fire escape to a rooftop water-tower wall. Three zones wait for the final relay before sunrise.',
-  winText: 'The rooftop relay joins the circuit.',
-  winThreshold: 75,
+    'The lit path leaves the market and climbs a Bushwick fire escape. Above the roofs, three relay murals wait beside the water tower. Discobear carries the colour gels up the iron steps, powers each relay through the dark, and joins them before sunrise.',
+  winText: 'The last relay answers. Gold, magenta and cyan run together across the rooftops as sunrise opens the Afterglow Circuit.',
+  winThreshold: 62,
+  zoneWinThreshold: 62,
   theme: 'rooftop',
   wall: { x: 360, y: 140, w: 880, h: 540 },
   grid: { cols: 110, rows: 68 },
   crownZones: [
-    { id: 'zone-one', label: 'First relay zone', colour: 'gold', points: rectPoints(440, 250, 180, 180) },
-    { id: 'zone-two', label: 'Second relay zone', colour: 'magenta', points: rectPoints(710, 250, 180, 180) },
-    { id: 'zone-three', label: 'Third relay zone', colour: 'cyan', points: rectPoints(980, 250, 180, 180) }
+    { id: 'zone-one', label: 'Gold water-tower relay', colour: 'gold', points: relayZoneOne },
+    { id: 'zone-two', label: 'Magenta antenna relay', colour: 'magenta', points: relayZoneTwo },
+    { id: 'zone-three', label: 'Cyan roofline relay', colour: 'cyan', points: relayZoneThree }
   ],
-  hiddenDilation: 1.02,
-  blockers: [],
+  hiddenDilation: 1.018,
+  blockers: [
+    { x: 666, y: 238, w: 34, h: 270 },
+    { x: 910, y: 205, w: 38, h: 315 },
+    { x: 520, y: 455, w: 110, h: 42 }
+  ],
+  blockerLabels: ['vent shadow', 'pipe shadow', 'bulkhead shadow'],
   lightStart: {
-    id: 'rooftop-white-light',
-    pos: { x: 620, y: 812 },
+    id: 'rooftop-gold-light',
+    pos: { x: 520, y: 812 },
     angle: -Math.PI / 2,
-    range: 680,
+    range: 720,
     spread: (20 * Math.PI) / 180,
     colour: 'gold',
-    placed: true
+    placed: false
   },
+  extraLights: [
+    {
+      id: 'rooftop-magenta-light',
+      pos: { x: 810, y: 812 },
+      angle: -Math.PI / 2,
+      range: 720,
+      spread: (20 * Math.PI) / 180,
+      colour: 'magenta',
+      placed: false
+    },
+    {
+      id: 'rooftop-cyan-light',
+      pos: { x: 1090, y: 812 },
+      angle: -Math.PI / 2,
+      range: 720,
+      spread: (20 * Math.PI) / 180,
+      colour: 'cyan',
+      placed: false
+    }
+  ],
   mirrorStart: {
     id: 'rooftop-mirror',
     pos: { x: 1040, y: 790 },
     angle: -0.55,
     length: 145,
-    placed: true
+    placed: false
   },
-  lightBounds: { x: 410, y: 720, w: 800, h: 135 },
+  lightBounds: { x: 390, y: 700, w: 830, h: 155 },
   mirrorBounds: { x: 380, y: 150, w: 850, h: 690 },
-  generator: { pos: { x: 170, y: 790 }, duration: 70 }
+  kitPosition: { x: 245, y: 790 },
+  exitX: 1460,
+  propSpots: [
+    { id: 'rooftop-gold-light', label: 'gold work light', kind: 'light', pos: { x: 165, y: 756 } },
+    { id: 'rooftop-magenta-light', label: 'magenta work light', kind: 'light', pos: { x: 255, y: 586 } },
+    { id: 'rooftop-cyan-light', label: 'cyan work light', kind: 'light', pos: { x: 445, y: 416 } },
+    { id: 'rooftop-mirror', label: 'mirror', kind: 'mirror', pos: { x: 575, y: 586 } }
+  ],
+  fireEscape: {
+    platforms: [
+      { x: 80, y: 790, w: 1420, h: 12 },
+      { x: 145, y: 620, w: 610, h: 12 },
+      { x: 300, y: 450, w: 610, h: 12 }
+    ],
+    ladders: [
+      { x: 205, y: 620, w: 28, h: 170 },
+      { x: 385, y: 450, w: 28, h: 170 }
+    ]
+  },
+  relays: [
+    { id: 'relay-one', zoneId: 'zone-one', pos: { x: 545, y: 214 }, colour: 'gold' },
+    { id: 'relay-two', zoneId: 'zone-two', pos: { x: 800, y: 180 }, colour: 'magenta' },
+    { id: 'relay-three', zoneId: 'zone-three', pos: { x: 1075, y: 224 }, colour: 'cyan' }
+  ],
+  generator: { pos: { x: 105, y: 835 }, duration: 48, topUp: 18 }
 };
 
-export const levels = [level1, level2];
+export const level3 = level3Foundation;
+export const levels = [level1, level2, level3];

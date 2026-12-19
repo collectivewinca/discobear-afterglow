@@ -2,9 +2,9 @@
 
 Discobear: Afterglow is a browser action-adventure puzzle game for OpenGame Game Jam #1. Discobear, a brand-new character designed and drawn during the jam, builds the Afterglow Circuit: a chain of hidden murals painted in light-reactive paint. The player walks through each night scene, finds light-kit props, places work lights and mirrors, shapes beams with colour gels, stencil masks and shadows, and develops each mural to match a chalk stencil.
 
-This repository currently contains two playable stations: Level 1, `Soho: The First Lantern`, and Level 2, `Lower East Side: The Night Market`. Level 3 has data groundwork only and is not playable yet.
+This repository currently contains three playable stations: Level 1, `Soho: The First Lantern`; Level 2, `Lower East Side: The Night Market`; and Level 3, `Bushwick: The Rooftop Circuit`.
 
-Status: playable two-level greybox slice.
+Status: playable three-level greybox slice.
 
 ## Run locally
 
@@ -29,17 +29,20 @@ Then open `http://localhost:4173/index.html`. The production build is a single-f
 
 ## Controls
 
-- `WASD` or arrow keys: move Discobear through the scene
+- `WASD` or arrow keys: move Discobear through the scene; on the rooftop, use them at ladders to climb between fire-escape levels
 - `E`: pick up props, use the generator, or enter/leave light-setup mode at a station
 - Mouse drag: move a work light or mirror while in setup mode
 - Mouse drag a round handle: rotate the selected prop
 - `R`: rotate the selected prop (`Shift+R` rotates the other way)
 - `M`: select the mirror
-- `Space`: switch the beam on or off while in setup mode
+- `Space`: switch every placed beam on or off while in setup mode
+- `1`: switch the gold beam on or off
+- `2`: switch the magenta gel beam on or off
+- `3`: switch the cyan gel beam on or off
 - `Z`: undo the last action or development batch
 - `Esc`: pause/menu
 
-Movement keys are separate from setup keys, so walking and beam aiming do not conflict.
+Movement keys are separate from setup keys, so walking and beam aiming do not conflict. Gel keys matter: only the selected colours fire, and each colour develops matching light-reactive paint.
 
 ## Level 1 — Soho: The First Lantern
 
@@ -47,13 +50,21 @@ A quiet courtyard with unlit paper lanterns holds the first station: a gold crow
 
 ## Level 2 — Lower East Side: The Night Market
 
-Two market shutters hold one picture of a night train crossing a bridge. The magenta and cyan gelled work lights develop different parts of the picture, and overlapping beams visibly mix. Props begin in different market stalls. A handcart can be pushed beneath a high shelf to reach the train stencil mask. A fixed awning shadow blocks parts of the wall, and the mirror can carry light around awkward angles.
+Two market shutters hold one picture of a night train crossing a bridge. The magenta and cyan gelled work lights develop different parts of the picture, and overlapping beams visibly mix. Props begin in different market stalls. A handcart can be pushed beneath a high shelf to reach the train stencil mask. Fixed awning shadows block direct routes, so the mirror is required for a winning score.
 
-The generator is a soft timer: pull-start it with `E`, then the work lights consume the shown fuel while they are on. When fuel runs out, the lights go dark, developed paint stays in place, and the generator can be pull-started again. There is no fail state and no reset. Both shutters win at 60% stencil match.
+The stencil mask now shapes the beam itself: once collected, light passes through the train-shaped open areas instead of merely unlocking development. Both shutters win at 63% stencil match. Cyan coverage is still required in practice; magenta-only coverage remains below the threshold.
+
+The generator is a soft timer: pull-start it with `E`, then the work lights consume the shown fuel while they are on. When fuel runs out, the lights go dark, developed paint stays in place, and the generator can be pull-started again. There is no fail state and no reset.
+
+## Level 3 — Bushwick: The Rooftop Circuit
+
+The path climbs a Bushwick fire escape to a rooftop water-tower wall. Discobear climbs between fire-escape platforms, collects gold, magenta and cyan work lights plus the mirror, and powers three relay zones. Each completed relay tops up the generator fuel. When fuel runs out, only the lights go dark; pull-starting the generator refills it, with no fail state.
+
+There is no dawn countdown. Powering all three relays triggers the sunrise ending and completes the circuit. Level 2 results lead directly to this station, and the night map, pause menu, restart flow and real placed-prop results count all include Level 3.
 
 ## Engine and asset sources
 
-Engine: TypeScript, Vite and plain Canvas 2D. Canvas 2D keeps the dependency surface, build size and jam risk low while making beam tracing and raster scoring straightforward.
+Engine: TypeScript, Vite and plain Canvas 2D. Canvas 2D keeps the dependency surface, build size and jam risk low while making beam tracing and raster scoring straightforward. The fixed 16:9 world remains letterboxed, while the canvas backing store matches the CSS display size multiplied by `devicePixelRatio` for sharper rendering on large and high-density screens. Pointer input is mapped through the same transform.
 
 All visible game art is greybox art drawn by code during the jam. The favicon is a newly drawn SVG created for this repository. No external images, fonts, audio, CDNs, analytics, login systems or network services are used. ElevenLabs and fal are not credited because neither service is used in this build.
 
@@ -78,4 +89,4 @@ npm run typecheck
 npm run build
 ```
 
-Unit tests cover polygon and reflection geometry, scoring, Level 1 winnability, and Level 2 gelled-beam winnability. Browser verification includes static-server and direct-file loading, console-error checks, resize checks, the Level 1 walk-in/setup/walk-out flow, and the Level 2 exploration/generator flow.
+Unit tests cover polygon and reflection geometry, scoring, stencil clipping, Level 1 winnability, Level 2 mirror-required gelled-beam winnability, magenta-only and mirrorless failure routes, Level 3 relay winnability, per-zone generator fuel top-ups, and the no-fail generator fuel-out behaviour. Browser verification includes direct-file loading, console-error checks, Level 3 fire-escape climbing, and letterboxed pointer/canvas checks at 2560×1440 and 3440×1440 at device pixel ratios 1 and 2.
